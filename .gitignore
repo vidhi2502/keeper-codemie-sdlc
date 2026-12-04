@@ -6,3 +6,6 @@ application-local.properties
 *.pem
 .idea/
 *.class
+.claude/
+.codemie/
+package-lock.json
