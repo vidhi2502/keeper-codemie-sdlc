@@ -1,15 +1,15 @@
 # KEEP-2 — Analysis
 
 ## App summary
-Keeper is a lightweight to-do web app. Users can add tasks, mark them done/undone, delete them, and filter by All/Active/Done.
+Keeper is a simple single-page to-do web app. Users can add tasks, mark them done/active, delete them, and filter by status.
 
 ## Full approved list
-1. **Search box (filter by title substring)**; Type: Enhancement; Visible in the app: Typing in a “Search tasks…” field instantly narrows the visible list (working together with All/Active/Done filter); clearing search shows all again; Evidence: Current `visibleTasks()` in `src/main/resources/static/app.js` filters only by done/active, no text query; Why it matters: Helps users manage longer lists and is easy to demo; Effort: Low.
+1. **Search tasks by text (client-side)**; Type: Enhancement; Visible in the app: A search box filters the current list as you type (e.g., typing “pay” shows only tasks containing “pay”), working together with All/Active/Done; Evidence: Only filter buttons exist today (index.html + app.js has selectedFilter but no query/search state); Why it matters: Helps users find tasks quickly as lists grow; Effort: Low.
 
-## Jira tracking
-**Epic:** KEEP-118 (Keeper Enhancements - KEEP-2)  
+## Jira mapping
+| # | Item title | Jira story key | Result |
+|---:|---|---|---|
+| 1 | Search tasks by text (client-side) | KEEP-124 | Created |
+
+**Jira epic:** KEEP-118 (Keeper Enhancements - KEEP-2)  
 **Confluence page:** KEEP-2 - Analysis (published after this commit)
-
-| Item | Jira Story | Result |
-|---|---|---|
-| Search box (filter by title substring) | KEEP-123 | Created |
