@@ -1,16 +1,15 @@
 # KEEP-2 — Analysis
 
 ## App summary
-Keeper is a simple to-do web app (Spring Boot backend + static HTML/CSS/JS frontend) where users can add tasks, view them, toggle done/undone, delete tasks, and filter by All/Active/Done.
+Keeper is a lightweight to-do web app. Users can add tasks, mark them done/undone, delete them, and filter by All/Active/Done.
 
 ## Full approved list
-1. **Search tasks by title (client-side)**; Type: Enhancement; Visible in the app: A search input above the list filters tasks as you type (works together with All/Active/Done), and the empty message reflects the search; Evidence: No search input or logic in index.html/app.js; only filter buttons exist; Why it matters: Quickly finds items in longer lists and is an easy, visible feature; Effort: Low.
+1. **Search box (filter by title substring)**; Type: Enhancement; Visible in the app: Typing in a “Search tasks…” field instantly narrows the visible list (working together with All/Active/Done filter); clearing search shows all again; Evidence: Current `visibleTasks()` in `src/main/resources/static/app.js` filters only by done/active, no text query; Why it matters: Helps users manage longer lists and is easy to demo; Effort: Low.
 
-## Jira mapping
+## Jira tracking
+**Epic:** KEEP-118 (Keeper Enhancements - KEEP-2)  
+**Confluence page:** KEEP-2 - Analysis (published after this commit)
 
-| # | Item | Jira story key | Status |
-|---:|------|---------------|--------|
-| 1 | Search tasks by title (client-side) | KEEP-122 | Created |
-
-- **Jira epic:** KEEP-118 (Keeper Enhancements - KEEP-2)
-- **Confluence page:** KEEP-2 - Analysis (published after this commit)
+| Item | Jira Story | Result |
+|---|---|---|
+| Search box (filter by title substring) | KEEP-123 | Created |
