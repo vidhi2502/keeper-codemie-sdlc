@@ -1,159 +1,239 @@
 # 1. Architecture
 
 ## Current architecture (as-is)
-- Spring Boot 3 (Java 17) serves a static single-page UI (`src\main\resources\static\index.html`, `app.js`, `style.css`).
-- Frontend uses `fetch()` to call REST endpoints under `/api/tasks`.
-- Backend uses `TaskController` -> `TaskService` -> `TaskRepository`.
-- Repository is in-memory; no database.
+- **Frontend**: Plain static files served by Spring Boot (`src/main/resources/static/index.html`, `app.js`, `style.css`). The UI renders a task list in the browser and calls the backend via `fetch`.
+- **Backend**: Spring Boot 3 / Java 17 REST API at `/api/tasks` implemented by `TaskController`.
+- **Domain**: `Task` is an immutable record with `id`, `title`, `done`.
+- **Persistence**: In-memory, insertion-ordered `TaskRepository` (`LinkedHashMap<Long, Task>`), thread-safe via `synchronized`.
+- **Validation & Errors**: Validation is primarily in `TaskService` (trim + non-empty + max length), mapped to a JSON error envelope by `ApiExceptionHandler`.
 
-## What changes (to-be)
-- Frontend will compute whether any tasks are completed (`done === true`).
-- Frontend will disable (non-actionable) the “Clear completed” button when there are no completed tasks.
-- No backend/API changes.
+## Change introduced by KEEP-143
+Add **inline rename** support:
+- Backend: extend update capability to accept an optional `title` change (in addition to `done`) via `PATCH /api/tasks/{id}`.
+- Frontend: add an “Edit” affordance per row and an inline input state; support Enter-to-save and Esc-to-cancel; enforce “only one row editing at a time”.
 
 ```mermaid
 flowchart LR
-    B[Browser]
-    UI[Static UI<br/>index.html + style.css + app.js]
-    API[Spring Boot REST API<br/>TaskController]
-    SVC[TaskService]
-    REPO[TaskRepository<br/>in-memory]
+  B[Browser]
+  subgraph Static[Spring Boot static resources]
+    H[index.html]
+    J[app.js]
+    C[style.css]
+  end
 
-    B --> UI
-    UI -->|fetch /api/tasks| API
-    API --> SVC --> REPO
-    REPO --> SVC --> API --> UI
+  subgraph API[Spring Boot REST API]
+    TC[TaskController]
+    TS[TaskService]
+    TR[TaskRepository\n(in-memory LinkedHashMap)]
+  end
+
+  B -->|GET /| H
+  B -->|GET /app.js| J
+  B -->|GET /style.css| C
+  B -->|fetch JSON| TC
+  TC --> TS --> TR
 ```
 
 # 2. High-Level Design
 
-## KEEP-138 — Disable/hide “Clear completed” when there are no completed tasks
+## KEEP-143 — Inline edit task title (rename)
 
 ### Components affected
+- Backend:
+  - `TaskController`: extend PATCH request handling to allow title updates.
+  - `TaskService`: add `renameTask(id, title)` with same title validation rules as create.
+  - `TaskRepository`: add `updateTitle(id, title)` preserving insertion order.
+  - `ApiExceptionHandler`: no new mapping required if reusing `InvalidTaskTitleException` and `InvalidTaskRequestException`.
 - Frontend:
-  - `src\main\resources\static\app.js` (render cycle + click handler guard)
-  - `src\main\resources\static\style.css` (optional: disabled styling)
-  - `src\main\resources\static\index.html` (optional: add `disabled` initial state; not required)
-- Backend: none
+  - `index.html`: no structural requirement, but may add CSS hooks if desired.
+  - `app.js`: render an Edit button; manage edit state; call PATCH endpoint to update title.
+  - `style.css`: styles for edit mode input/button spacing.
 
-### New or changed endpoints
-- None.
-- Existing endpoint used:
-  - `DELETE /api/tasks?done=true` (already implemented). The UI must avoid calling it when disabled.
+### Endpoints (new/changed)
+#### Changed: `PATCH /api/tasks/{id}`
+**Reason**: FRD allows either extending existing PATCH or adding a new endpoint; extending keeps API surface smaller and matches existing `updateTask` route.
+
+- **Request**: JSON object with one or both fields:
+  - `done`: boolean (existing)
+  - `title`: string (new)
+
+Examples:
+- Update done:
+  ```json
+  {"done": true}
+  ```
+- Rename:
+  ```json
+  {"title": "New title"}
+  ```
+- Both:
+  ```json
+  {"done": false, "title": "Retitle"}
+  ```
+
+- **Response 200**: updated `Task`
+  ```json
+  {"id": 1, "title": "New title", "done": false}
+  ```
+
+- **Error responses** (existing envelope):
+  - 400 `INVALID_TITLE`: blank/too long title
+  - 400 `INVALID_REQUEST`: missing both fields, wrong types, etc.
+  - 404 `TASK_NOT_FOUND`
 
 ### Data model changes
-- None.
+- `Task` record: **no change**.
+- Repository: add update-by-id for `title`.
 
 ### Key decisions
-- Use **disabled** state (HTML `disabled` attribute) rather than hiding.
-  - Reason: meets FRD, is accessible (screen readers understand disabled controls), and avoids layout shift.
-- Update button state inside `renderTasks()`.
-  - Reason: `renderTasks()` is already called after all state-changing operations listed in FRD (load/add/toggle/delete/clear/search/filter), ensuring the button state remains accurate.
-- Add a guard in the click handler to prevent API calls if the button is disabled.
-  - Reason: ensures requirement #5 even if a browser triggers a click event unexpectedly or the attribute is manipulated.
+- **Single PATCH endpoint supports partial updates** (done and/or title) — reduces new routes, aligns with REST partial update semantics.
+- **Validation centralized in TaskService** — keeps controller thin and consistent with create logic.
+- **Client maintains a single `editingTaskId`** — enforces “only one editing at a time” without DOM querying complexity.
 
 # 3. Low-Level Design
 
-## Files to change
+## Backend
 
-### 1) `src\main\resources\static\app.js`
-
-#### Functions/sections involved
-- `renderTasks()`
-  - Add logic to compute `hasCompleted = tasks.some(task => task.done)`.
-  - Set button state:
-    - `clearCompletedButton.disabled = !hasCompleted;`
-    - `clearCompletedButton.setAttribute("aria-disabled", String(!hasCompleted));` (optional; `disabled` is usually sufficient)
-  - Ensure this runs even when there are 0 displayed tasks due to filter/search.
-
-- `clearCompletedTasks()`
-  - No change required for correctness, but may optionally early-return if no completed tasks in `tasks`.
-
-- Clear completed button event listener
-  - Current: `clearCompletedButton.addEventListener("click", () => clearCompletedTasks());`
-  - Change to:
-    - If `clearCompletedButton.disabled` is `true`, do nothing.
-    - Else call `clearCompletedTasks()`.
-
-#### Pseudocode
-```js
-function updateClearCompletedState() {
-  if (!clearCompletedButton) return;
-  const hasCompleted = tasks.some(t => t.done);
-  clearCompletedButton.disabled = !hasCompleted;
-}
-
-function renderTasks() {
-  ...existing render logic...
-  updateClearCompletedState();
-}
-
-clearCompletedButton.addEventListener("click", () => {
-  if (clearCompletedButton.disabled) return;
-  clearCompletedTasks();
-});
-```
+### File: `src/main/java/com/keeper/task/TaskController.java` (change)
+- Replace `UpdateTaskRequest` from `JsonNode done`-only to a request that can carry both fields.
+  - Proposed record:
+    - `Boolean done`
+    - `String title`
+- Update `updateTask(...)` to:
+  1. Reject `null` request.
+  2. If both `done == null` and `title == null`: throw `InvalidTaskRequestException("At least one field (done or title) is required.")`.
+  3. If `done != null`: call `taskService.setDone(id, done)`.
+  4. If `title != null`: call `taskService.renameTask(id, title)`.
+  5. If both provided: apply both updates and return the final updated task.
 
 Notes:
-- The helper `updateClearCompletedState()` is optional; logic can be inlined into `renderTasks()`. A helper keeps render readable.
-- `renderTasks()` is already called after load/add/update/delete/clear and on filter/search changes; requirement #4 is therefore satisfied.
+- Implementation detail: if both are present, order should not matter. Prefer: rename first then done (or vice versa) but always return the result of the second update.
 
-### 2) `src\main\resources\static\style.css`
+### File: `src/main/java/com/keeper/task/TaskService.java` (change)
+- Add method:
+  - `public Task renameTask(long id, String title)`
+    - Trim unicode whitespace using existing `trimUnicodeWhitespace`.
+    - Reject empty -> `InvalidTaskTitleException("Title must not be empty.")`.
+    - Reject >100 code points -> `InvalidTaskTitleException("Title must be 100 characters or fewer.")`.
+    - Delegate to `repository.updateTitle(id, normalized)`.
+    - If missing id -> throw `TaskNotFoundException(id)`.
+- Optional internal refactor (still design-only): extract title validation to a helper to reuse between `createTask` and `renameTask`.
 
-#### Rules to add/adjust
-Add styling for disabled buttons so state is visibly non-actionable:
-- `button:disabled` (or more specific `.clear-completed:disabled`) to:
-  - change background color (muted),
-  - reduce opacity,
-  - set cursor to `not-allowed`,
-  - keep focus styles consistent.
+### File: `src/main/java/com/keeper/task/TaskRepository.java` (change)
+- Add method:
+  - `public synchronized Optional<Task> updateTitle(long id, String title)`
+    - Look up current task.
+    - If missing -> `Optional.empty()`.
+    - Create `updated = new Task(current.id(), title, current.done())`.
+    - `tasks.put(id, updated)`; insertion order remains the same for an existing key.
+    - Return `Optional.of(updated)`.
 
-Example design intent (exact CSS values can match existing palette):
-- background: `#9aa7b8`
-- border-color: `#9aa7b8`
-- cursor: `not-allowed`
-- opacity: `0.7`
+### DTOs
+- `Task` (existing):
+  - `long id`
+  - `String title`
+  - `boolean done`
 
-### 3) `src\main\resources\static\index.html` (optional)
-- No functional change required because JS will set disabled state during initial `loadTasks()` -> `renderTasks()`.
-- Optional enhancement: add `disabled` attribute initially to avoid a brief enabled state before JS runs:
-  - `<button ... id="clear-completed" ... disabled>Clear completed</button>`
+- `UpdateTaskRequest` (changed):
+  - `Boolean done` (nullable)
+  - `String title` (nullable)
 
-## DTOs and data schema
-- No changes.
-- Task JSON stays:
-  - `id: number (int)`
-  - `title: string`
-  - `done: boolean`
+### Validation and error handling rules (backend)
+- PATCH `/api/tasks/{id}`
+  - If body missing/invalid JSON: handled by `ApiExceptionHandler` as 400 `INVALID_REQUEST`.
+  - If body is `{}`: treat as invalid request (400 `INVALID_REQUEST`).
+  - If `done` present but not boolean: with `Boolean done` binding, non-boolean JSON causes 400 via `HttpMessageNotReadableException` -> mapped to 400 `INVALID_REQUEST`.
+  - If `title` present:
+    - `null` -> treated as absent; request may still be valid if `done` present.
+    - non-null string trimmed; if empty after trim -> 400 `INVALID_TITLE`.
+    - >100 code points -> 400 `INVALID_TITLE`.
+  - If id not found -> 404 `TASK_NOT_FOUND`.
 
-## Validation and error handling rules
-- UI must not call `clearCompletedTasks()` when there are no completed tasks.
-- If the user previously had completed tasks and the clear request fails (network/server), the button should remain enabled because `tasks` still contains completed items (no local mutation occurs on failure).
-- Existing error rendering via `showError()` remains unchanged.
+## Frontend
+
+### File: `src/main/resources/static/index.html` (optional change)
+- No mandatory markup changes required.
+- If needed for layout/UX, allow adding a small container for row actions, but not required since JS builds rows.
+
+### File: `src/main/resources/static/app.js` (change)
+Add inline edit state and rename request.
+
+#### New module-level state
+- `let editingTaskId = null;`
+- `let editingOriginalTitle = "";` (or derive from tasks array when starting edit)
+
+#### New functions
+- `function startEdit(taskId)`
+  - If `editingTaskId !== null && editingTaskId !== taskId`: cancel existing edit (reset state; re-render).
+  - Set `editingTaskId = taskId`.
+  - Set `editingOriginalTitle` from `tasks`.
+  - `showError("")` (optional; do not clear server errors unrelated? Recommended to clear to avoid stale errors).
+  - Re-render tasks.
+  - After render, focus the edit input for that row and set cursor at end.
+
+- `function cancelEdit()`
+  - Set `editingTaskId = null`, `editingOriginalTitle = ""`.
+  - Re-render.
+
+- `async function renameTask(id, newTitle)`
+  - Call `request(`/api/tasks/${id}`, { method:"PATCH", headers:{...}, body: JSON.stringify({ title: newTitle }) })`.
+  - Validate response with `isTask` and matching id.
+  - Update `tasks = tasks.map(...)`.
+  - Clear edit state.
+  - Re-render.
+
+#### Changes to `renderTasks()`
+- For each task row:
+  - Keep checkbox toggle label.
+  - Add **Edit** button next to Delete (or before Delete).
+  - If `task.id === editingTaskId`:
+    - Replace `span.task-title` with `input type="text" class="task-edit-input"`.
+    - Set value = current task title.
+    - Add `keydown` handler:
+      - Enter: attempt save
+        - `const candidate = input.value;`
+        - If `candidate.trim().length === 0`: `showError("Title must not be empty.")`; keep edit mode; do not call server.
+        - Else `await renameTask(task.id, candidate)`.
+      - Escape: `cancelEdit()`.
+    - Optional: on blur, do nothing (FRD doesn’t specify save-on-blur). Keep edit mode until Enter/Esc.
+  - If not editing:
+    - existing `span.task-title` remains.
+    - Optional: double-click handler on title span to call `startEdit(task.id)`.
+- Ensure “only one task editing at a time”: enforced by `editingTaskId` logic.
+
+#### Error display
+- Reuse `showError` and the existing `#error-message` paragraph.
+- On rename server error (400/404/500): show message; keep edit mode active so user can adjust.
+
+### File: `src/main/resources/static/style.css` (change)
+- Add minimal styles:
+  - `.task-edit-input` width similar to title area.
+  - Maybe `.task-item.editing` background highlight (optional).
+  - Layout for action buttons (Edit/Delete) so row doesn’t jump.
 
 # 4. Wireframes
 
-## Main screen (filters row showing disabled Clear completed)
+## Main screen (task list rows with Edit)
 
-```
-+--------------------------------------------------+
-| Keeper Tasks                                     |
-|                                                  |
-| Task title  [____________________] [Add]         |
-| (error message area)                             |
-|                                                  |
-| Search tasks [__________________________]         |
-|                                                  |
-| [All] [Active] [Done]      [Clear completed]     |
-|                         (disabled / muted)       |
-|                                                  |
-| - [ ] Buy milk                          [Delete] |
-| - [ ] Read book                         [Delete] |
-|                                                  |
-| (empty-message when applicable)                  |
-+--------------------------------------------------+
-```
++------------------------------------------------------+
+| Keeper Tasks                                         |
+|                                                      |
+| Task title [______________] (Add)                    |
+| [error message area]                                 |
+|                                                      |
+| Search tasks [______________]                        |
+| [All] [Active] [Done] [Clear completed]              |
+|                                                      |
+| Tasks:                                               |
+|  ( ) Buy milk                         [Edit] [Delete]|
+|  (x) Pay rent                         [Edit] [Delete]|
+|                                                      |
+| (Empty message if none)                              |
++------------------------------------------------------+
 
-State transitions:
-- When any task is checked done -> “Clear completed” becomes enabled.
-- When the last done task is unchecked or deleted/cleared -> becomes disabled.
+## Row in edit mode (single row only)
+
+|  ( ) [ Buy milk_______________ ]        [Delete]      |
+|      ^ inline input (focused)                         |
+|      Enter=Save, Esc=Cancel                           |
+|      Error message shown above form if invalid/fail   |
