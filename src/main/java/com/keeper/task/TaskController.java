@@ -1,6 +1,5 @@
 package com.keeper.task;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -11,6 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -56,18 +56,26 @@ public class TaskController {
     }
 
     /**
-     * Changes a task's completion state.
+     * Partially updates a task.
      *
      * @param id task identifier
-     * @param request completion-state request
+     * @param request update request
      * @return updated task
      */
     @PatchMapping("/{id}")
     public Task updateTask(@PathVariable long id, @RequestBody UpdateTaskRequest request) {
-        if (request == null || request.done() == null || !request.done().isBoolean()) {
-            throw new InvalidTaskRequestException("The done field must be a boolean.");
+        if (request == null) {
+            throw new InvalidTaskRequestException("At least one field (done or title) is required.");
         }
-        return taskService.setDone(id, request.done().booleanValue());
+
+        Boolean done = request.done();
+        String title = request.title();
+
+        if (done == null && title == null) {
+            throw new InvalidTaskRequestException("At least one field (done or title) is required.");
+        }
+
+        return taskService.updateTask(id, done, title);
     }
 
     /**
@@ -83,6 +91,24 @@ public class TaskController {
     }
 
     /**
+     * Clears all completed tasks.
+     *
+     * @param done query param gate. Must be "true".
+     * @return empty response with status 204
+     */
+    @DeleteMapping
+    public ResponseEntity<Void> deleteCompletedTasks(@RequestParam(name = "done", required = false) String done) {
+        if (done == null) {
+            throw new InvalidTaskRequestException("A done query parameter is required.");
+        }
+        if (!"true".equals(done)) {
+            throw new InvalidTaskRequestException("The done query parameter must be true.");
+        }
+        taskService.clearCompleted();
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
      * Request body for task creation.
      *
      * @param title submitted task title
@@ -91,10 +117,11 @@ public class TaskController {
     }
 
     /**
-     * Request body for task completion updates.
+     * Request body for task updates.
      *
      * @param done desired completion state
+     * @param title desired task title
      */
-    public record UpdateTaskRequest(JsonNode done) {
+    public record UpdateTaskRequest(Boolean done, String title) {
     }
 }

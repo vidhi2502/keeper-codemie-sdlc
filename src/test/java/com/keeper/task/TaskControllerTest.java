@@ -1,8 +1,11 @@
 package com.keeper.task;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -18,8 +21,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(TaskController.class)
 class TaskControllerTest {
@@ -80,7 +83,7 @@ class TaskControllerTest {
 
     @Test
     void updatesCompletionState() throws Exception {
-        when(taskService.setDone(1, true)).thenReturn(new Task(1, "first", true));
+        when(taskService.updateTask(1, true, null)).thenReturn(new Task(1, "first", true));
 
         mockMvc.perform(patch("/api/tasks/1")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -90,8 +93,42 @@ class TaskControllerTest {
     }
 
     @Test
+    void renamesTaskTitle() throws Exception {
+        when(taskService.updateTask(1, null, "Renamed")).thenReturn(new Task(1, "Renamed", false));
+
+        mockMvc.perform(patch("/api/tasks/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Renamed\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Renamed"));
+    }
+
+    @Test
+    void updatesTitleAndCompletionStateTogether() throws Exception {
+        when(taskService.updateTask(1, true, "Renamed")).thenReturn(new Task(1, "Renamed", true));
+
+        mockMvc.perform(patch("/api/tasks/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"done\":true,\"title\":\"Renamed\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Renamed"))
+                .andExpect(jsonPath("$.done").value(true));
+
+        verify(taskService, times(1)).updateTask(1, true, "Renamed");
+    }
+
+    @Test
+    void rejectsEmptyUpdateBody() throws Exception {
+        mockMvc.perform(patch("/api/tasks/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
     void returnsNotFoundForUnknownTask() throws Exception {
-        when(taskService.setDone(999, true)).thenThrow(new TaskNotFoundException(999));
+        when(taskService.updateTask(999, true, null)).thenThrow(new TaskNotFoundException(999));
 
         mockMvc.perform(patch("/api/tasks/999")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -99,6 +136,28 @@ class TaskControllerTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code").value("TASK_NOT_FOUND"))
                 .andExpect(jsonPath("$.error.message").value("Task 999 was not found."));
+    }
+
+    @Test
+    void returnsNotFoundForUnknownTaskWhenRenaming() throws Exception {
+        when(taskService.updateTask(999, null, "Renamed")).thenThrow(new TaskNotFoundException(999));
+
+        mockMvc.perform(patch("/api/tasks/999")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Renamed\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("TASK_NOT_FOUND"));
+    }
+
+    @Test
+    void returnsBadRequestForInvalidRenameTitle() throws Exception {
+        when(taskService.updateTask(1, null, " ")).thenThrow(new InvalidTaskTitleException("Title must not be empty."));
+
+        mockMvc.perform(patch("/api/tasks/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\" \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_TITLE"));
     }
 
     @Test
@@ -134,6 +193,30 @@ class TaskControllerTest {
 
         mockMvc.perform(delete("/api/tasks/1"))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void clearsCompletedTasksWithNoContentResponse() throws Exception {
+        doNothing().when(taskService).clearCompleted();
+
+        mockMvc.perform(delete("/api/tasks").queryParam("done", "true"))
+                .andExpect(status().isNoContent());
+
+        verify(taskService, times(1)).clearCompleted();
+    }
+
+    @Test
+    void rejectsClearCompletedWhenQueryParamMissing() throws Exception {
+        mockMvc.perform(delete("/api/tasks"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    void rejectsClearCompletedWhenQueryParamIsNotTrue() throws Exception {
+        mockMvc.perform(delete("/api/tasks").queryParam("done", "false"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
     }
 
     @Test

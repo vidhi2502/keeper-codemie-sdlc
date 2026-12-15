@@ -33,6 +33,18 @@ button:hover {
     background: #244b8c;
 }
 
+#clear-completed:disabled {
+    border-color: #9aa7b8;
+    color: #fff;
+    background: #9aa7b8;
+    cursor: not-allowed;
+    opacity: 0.8;
+}
+
+#clear-completed:disabled:hover {
+    background: #9aa7b8;
+}
+
 button:focus-visible,
 input:focus-visible {
     outline: 3px solid #e19a18;
@@ -79,6 +91,27 @@ h2 {
     color: #a32121;
 }
 
+.task-search {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 0.5rem 0 1rem;
+}
+
+.task-search label {
+    font-weight: 650;
+}
+
+.task-search input {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid #8390a0;
+    border-radius: 0.4rem;
+}
+
 .filters {
     display: flex;
     flex-wrap: wrap;
@@ -94,6 +127,10 @@ h2 {
 .filter-button[aria-pressed="true"] {
     color: #fff;
     background: #244b8c;
+}
+
+.clear-completed {
+    margin-left: auto;
 }
 
 .task-list {
@@ -112,6 +149,11 @@ h2 {
     padding: 0.65rem;
     border: 1px solid #d5dce5;
     border-radius: 0.4rem;
+}
+
+.task-item.editing {
+    border-color: #315ea8;
+    box-shadow: 0 0 0 2px rgb(49 94 168 / 15%);
 }
 
 .task-toggle {
@@ -133,6 +175,32 @@ h2 {
 
 .task-title.completed {
     text-decoration: line-through;
+}
+
+.task-edit-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid #8390a0;
+    border-radius: 0.4rem;
+}
+
+.task-actions {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 0.5rem;
+}
+
+.edit-button {
+    flex: 0 0 auto;
+    color: #244b8c;
+    background: #fff;
+}
+
+.edit-button:hover {
+    color: #fff;
+    background: #244b8c;
 }
 
 .delete-button {
@@ -162,5 +230,9 @@ h2 {
 
     .task-entry input {
         flex-basis: 100%;
+    }
+
+    .clear-completed {
+        margin-left: 0;
     }
 }

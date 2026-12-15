@@ -1,8 +1,10 @@
 package com.keeper.task;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Repository;
 
@@ -36,6 +38,16 @@ public class TaskRepository {
     }
 
     /**
+     * Finds a task by id.
+     *
+     * @param id task identifier
+     * @return task if present
+     */
+    public synchronized Optional<Task> findById(long id) {
+        return Optional.ofNullable(tasks.get(id));
+    }
+
+    /**
      * Replaces the completion value without changing task order.
      *
      * @param id task identifier
@@ -54,6 +66,24 @@ public class TaskRepository {
     }
 
     /**
+     * Replaces a task title without changing task order.
+     *
+     * @param id task identifier
+     * @param title validated title to store
+     * @return updated task, or empty if the identifier is unknown
+     */
+    public synchronized Optional<Task> updateTitle(long id, String title) {
+        Task current = tasks.get(id);
+        if (current == null) {
+            return Optional.empty();
+        }
+
+        Task updated = new Task(current.id(), title, current.done());
+        tasks.put(id, updated);
+        return Optional.of(updated);
+    }
+
+    /**
      * Removes a task.
      *
      * @param id task identifier
@@ -61,5 +91,23 @@ public class TaskRepository {
      */
     public synchronized boolean delete(long id) {
         return tasks.remove(id) != null;
+    }
+
+    /**
+     * Removes all completed tasks.
+     *
+     * @return number of removed tasks
+     */
+    public synchronized int deleteCompleted() {
+        int removed = 0;
+        Iterator<Map.Entry<Long, Task>> iterator = tasks.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<Long, Task> entry = iterator.next();
+            if (entry.getValue().done()) {
+                iterator.remove();
+                removed++;
+            }
+        }
+        return removed;
     }
 }
