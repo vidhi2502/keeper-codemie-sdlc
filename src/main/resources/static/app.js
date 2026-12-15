@@ -74,6 +74,14 @@ function visibleTasks() {
     return filterTasksBySearch(statusFilteredTasks, searchQuery);
 }
 
+function updateClearCompletedState() {
+    if (!clearCompletedButton) {
+        return;
+    }
+    const hasCompletedTasks = tasks.some((task) => task.done);
+    clearCompletedButton.disabled = !hasCompletedTasks;
+}
+
 function renderTasks() {
     taskList.replaceChildren();
 
@@ -113,6 +121,8 @@ function renderTasks() {
         ? "No tasks yet."
         : "No tasks match this filter.";
     emptyMessage.hidden = displayedTasks.length > 0;
+
+    updateClearCompletedState();
 }
 
 function selectFilter(filter) {
@@ -219,7 +229,12 @@ if (taskSearchInput) {
 }
 
 if (clearCompletedButton) {
-    clearCompletedButton.addEventListener("click", () => clearCompletedTasks());
+    clearCompletedButton.addEventListener("click", () => {
+        if (clearCompletedButton.disabled) {
+            return;
+        }
+        clearCompletedTasks();
+    });
 }
 
 loadTasks();

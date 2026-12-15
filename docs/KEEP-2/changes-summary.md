@@ -1,25 +1,28 @@
-# KEEP-2 Changes Summary
+# KEEP-2 — Changes Summary
 
-## Story: KEEP-133 — “Clear completed” bulk action
+## Story: KEEP-138 — Disable/disable “Clear completed” when there are no completed tasks
 
-### Backend (build configuration)
+### Frontend
+- **src/main/resources/static/style.css**
+  - **What changed:** Scoped disabled styling from a global `button:disabled` selector to `#clear-completed:disabled`.
+  - **Why:** Avoid unintended styling changes to other disabled buttons now or in future UI changes.
+
+### E2E tests
+- **src/test/java/com/keeper/e2e/keep2/Keep138DisableClearCompletedButtonE2ETest.java**
+  - **What changed:**
+    - Improved test isolation: performs a best-effort full reset by calling `GET /api/tasks` and deleting each task by id.
+    - Uses a unique task title per run and scopes checkbox selection to the matching row.
+    - Registers request listener before navigation in the request-assertion test.
+    - Updated run instruction comment to reflect Failsafe/profile execution.
+  - **Why:** Reduce flakiness across local/CI runs and ensure request observation is reliable.
+
+### Build / test execution wiring
 - **pom.xml**
-  - **Reverted out-of-scope E2E setup**:
-    - Removed Playwright test dependency.
-    - Removed `maven-surefire-plugin` split execution for `*E2ETest.java`.
-    - Removed `playwright.version` property.
-  - **Why:** Restore scope to unit/WebMvc tests only; reduce build complexity and unnecessary dependency downloads.
+  - **What changed:**
+    - Removed invalid Surefire gating (`<skip>${e2e}!=true</skip>`) and removed the Surefire execution that ran E2E tests in the `test` phase.
+    - Added property default `<e2e>false</e2e>`.
+    - Added an `e2e` Maven profile activated by `-De2e=true` that configures `maven-failsafe-plugin` to run `**/*E2ETest.java` in `integration-test` + `verify`.
+  - **Why:** Make E2E execution deterministic and follow Maven conventions (Surefire = unit tests; Failsafe = integration/E2E).
 
-### Frontend (robust filter button handling)
-- **src\main\resources\static\index.html**
-  - Removed `filter-button` class from the **Clear completed** button.
-  - **Why:** Avoid coupling the clear action button to filter button JS logic.
-
-- **src\main\resources\static\app.js**
-  - Updated `.filter-button` click binding to **guard against missing `data-filter`** before calling `selectFilter`.
-  - **Why:** Prevent unexpected behavior if any non-filter buttons share styling or class names.
-
-## Review follow-ups (not applied due to pipeline constraints)
-- Suggested deletion of accidental/untracked artifacts (e.g., `docs/test`, `scripts/*.log`, `src/test/resources`) could not be performed because this step:
-  - forbids deleting files, and
-  - forbids editing files outside `src/` and `pom.xml` (so `.gitignore` changes are also disallowed).
+## Notes / constraints
+- Review finding about removing untracked files under `scripts/` / `docs/test/` could not be addressed because this step is restricted to editing only `src/` and `pom.xml`.
