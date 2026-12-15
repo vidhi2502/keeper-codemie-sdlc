@@ -1,194 +1,159 @@
 # 1. Architecture
 
 ## Current architecture (as-is)
-- Spring Boot 3 (Java 17) serves a REST API under `/api/tasks` and serves static frontend assets from `src/main/resources/static`.
-- Frontend is a single page (`index.html`) with plain JS (`app.js`) that calls the REST API via `fetch` and rerenders the task list in-memory.
-- Backend persistence is an in-memory, thread-safe `TaskRepository` backed by an insertion-ordered `LinkedHashMap<Long, Task>`.
-- Errors are returned as a JSON envelope via `ApiExceptionHandler` and displayed by the frontend in `#error-message`.
+- Spring Boot 3 (Java 17) serves a static single-page UI (`src\main\resources\static\index.html`, `app.js`, `style.css`).
+- Frontend uses `fetch()` to call REST endpoints under `/api/tasks`.
+- Backend uses `TaskController` -> `TaskService` -> `TaskRepository`.
+- Repository is in-memory; no database.
 
-## What changes (KEEP-133)
-- Add a bulk delete capability to remove all completed tasks (where `done == true`).
-- Backend: add a new DELETE endpoint on `/api/tasks` using a query parameter to indicate bulk clear (`?done=true`).
-- Backend: add repository + service methods to perform the bulk deletion.
-- Frontend: add a “Clear completed” button, call the new endpoint, and update the local `tasks` array to remove completed tasks, while preserving the current filter and search query.
+## What changes (to-be)
+- Frontend will compute whether any tasks are completed (`done === true`).
+- Frontend will disable (non-actionable) the “Clear completed” button when there are no completed tasks.
+- No backend/API changes.
 
 ```mermaid
 flowchart LR
-  Browser[Browser]
-  subgraph Static[Spring Boot static resources]
-    HTML[index.html]
-    JS[app.js]
-    CSS[style.css]
-  end
+    B[Browser]
+    UI[Static UI<br/>index.html + style.css + app.js]
+    API[Spring Boot REST API<br/>TaskController]
+    SVC[TaskService]
+    REPO[TaskRepository<br/>in-memory]
 
-  subgraph API[Spring Boot REST API]
-    C[TaskController]
-    S[TaskService]
-    R[TaskRepository\n(in-memory LinkedHashMap)]
-  end
-
-  Browser --> HTML
-  Browser --> JS
-  Browser --> CSS
-
-  JS -->|fetch| C
-  C --> S
-  S --> R
+    B --> UI
+    UI -->|fetch /api/tasks| API
+    API --> SVC --> REPO
+    REPO --> SVC --> API --> UI
 ```
 
 # 2. High-Level Design
 
-## Story: KEEP-133 — “Clear completed” bulk action
+## KEEP-138 — Disable/hide “Clear completed” when there are no completed tasks
 
 ### Components affected
-- Backend
-  - `TaskController`: add bulk delete route
-  - `TaskService`: add `clearCompleted()` coordinating validation and repository operation
-  - `TaskRepository`: add method to remove all completed tasks
-- Frontend
-  - `index.html`: add “Clear completed” button
-  - `app.js`: add event handler and API call
-  - (Optional) `style.css`: minor layout styling for new button if needed
+- Frontend:
+  - `src\main\resources\static\app.js` (render cycle + click handler guard)
+  - `src\main\resources\static\style.css` (optional: disabled styling)
+  - `src\main\resources\static\index.html` (optional: add `disabled` initial state; not required)
+- Backend: none
 
-### Endpoints (new/changed)
-
-#### New: Clear completed tasks
-- **Method:** `DELETE`
-- **Path:** `/api/tasks`
-- **Query param:** `done=true` (required to trigger bulk clear)
-- **Request body:** none
-- **Success response:** `204 No Content`
-- **Error responses:**
-  - `400 Bad Request` with existing error envelope when:
-    - `done` is missing
-    - or `done` is present but not the literal string `true` (e.g., `done=false`, `done=1`)
-
-Rationale: the FRD proposes `DELETE /api/tasks?done=true`; using query param avoids introducing a brand-new resource path while keeping single delete (`/api/tasks/{id}`) intact.
+### New or changed endpoints
+- None.
+- Existing endpoint used:
+  - `DELETE /api/tasks?done=true` (already implemented). The UI must avoid calling it when disabled.
 
 ### Data model changes
-- None. `Task` remains `id: long`, `title: String`, `done: boolean`.
+- None.
 
 ### Key decisions
-- **Use `DELETE /api/tasks?done=true` instead of `DELETE /api/tasks/completed`:** matches FRD proposal and keeps API surface minimal.
-- **Perform deletion server-side without returning a task list:** returns `204` to match current single-delete pattern; frontend already maintains and rerenders its state.
-- **Idempotent behavior when no completed tasks exist:** repository method removes 0 tasks; controller still returns `204`, meeting FRD requirement of “no error”.
+- Use **disabled** state (HTML `disabled` attribute) rather than hiding.
+  - Reason: meets FRD, is accessible (screen readers understand disabled controls), and avoids layout shift.
+- Update button state inside `renderTasks()`.
+  - Reason: `renderTasks()` is already called after all state-changing operations listed in FRD (load/add/toggle/delete/clear/search/filter), ensuring the button state remains accurate.
+- Add a guard in the click handler to prevent API calls if the button is disabled.
+  - Reason: ensures requirement #5 even if a browser triggers a click event unexpectedly or the attribute is manipulated.
 
 # 3. Low-Level Design
 
-## Backend changes
+## Files to change
 
-### File: `src/main/java/com/keeper/task/TaskController.java` (change)
+### 1) `src\main\resources\static\app.js`
 
-Add a new handler method:
-- `deleteTasks(@RequestParam(name="done", required=false) String done)`
-  - If `done` is absent: throw `InvalidTaskRequestException("A done query parameter is required.")` (message can be adjusted; must be consistent/plain)
-  - If `done` is not exactly `"true"` (case-sensitive): throw `InvalidTaskRequestException("The done query parameter must be true.")`
-  - If `done` is `"true"`: call `taskService.clearCompleted()` and return `ResponseEntity.noContent().build()`
+#### Functions/sections involved
+- `renderTasks()`
+  - Add logic to compute `hasCompleted = tasks.some(task => task.done)`.
+  - Set button state:
+    - `clearCompletedButton.disabled = !hasCompleted;`
+    - `clearCompletedButton.setAttribute("aria-disabled", String(!hasCompleted));` (optional; `disabled` is usually sufficient)
+  - Ensure this runs even when there are 0 displayed tasks due to filter/search.
 
-Notes
-- Keep the existing `@DeleteMapping("/{id}")` unchanged.
-- This design intentionally does **not** accept `done=false` for a different bulk behavior; out of scope.
+- `clearCompletedTasks()`
+  - No change required for correctness, but may optionally early-return if no completed tasks in `tasks`.
 
-### File: `src/main/java/com/keeper/task/TaskService.java` (change)
+- Clear completed button event listener
+  - Current: `clearCompletedButton.addEventListener("click", () => clearCompletedTasks());`
+  - Change to:
+    - If `clearCompletedButton.disabled` is `true`, do nothing.
+    - Else call `clearCompletedTasks()`.
 
-Add method:
-- `public void clearCompleted()`
-  - Delegates to repository bulk-delete method.
-  - No validation necessary beyond controller’s query param gate.
+#### Pseudocode
+```js
+function updateClearCompletedState() {
+  if (!clearCompletedButton) return;
+  const hasCompleted = tasks.some(t => t.done);
+  clearCompletedButton.disabled = !hasCompleted;
+}
 
-### File: `src/main/java/com/keeper/task/TaskRepository.java` (change)
+function renderTasks() {
+  ...existing render logic...
+  updateClearCompletedState();
+}
 
-Add method:
-- `public synchronized int deleteCompleted()`
-  - Removes all entries whose `Task.done()` is `true`.
-  - Returns count removed (useful for future logging/testing; controller ignores).
+clearCompletedButton.addEventListener("click", () => {
+  if (clearCompletedButton.disabled) return;
+  clearCompletedTasks();
+});
+```
 
-Implementation approach (conceptual)
-- Iterate over `tasks.entrySet().iterator()` and remove while iterating to avoid `ConcurrentModificationException`.
+Notes:
+- The helper `updateClearCompletedState()` is optional; logic can be inlined into `renderTasks()`. A helper keeps render readable.
+- `renderTasks()` is already called after load/add/update/delete/clear and on filter/search changes; requirement #4 is therefore satisfied.
 
-### File: `src/main/java/com/keeper/task/ApiExceptionHandler.java` (no change expected)
-- Reuse existing `InvalidTaskRequestException -> 400 INVALID_REQUEST` mapping.
+### 2) `src\main\resources\static\style.css`
 
-## Frontend changes
+#### Rules to add/adjust
+Add styling for disabled buttons so state is visibly non-actionable:
+- `button:disabled` (or more specific `.clear-completed:disabled`) to:
+  - change background color (muted),
+  - reduce opacity,
+  - set cursor to `not-allowed`,
+  - keep focus styles consistent.
 
-### File: `src/main/resources/static/index.html` (change)
+Example design intent (exact CSS values can match existing palette):
+- background: `#9aa7b8`
+- border-color: `#9aa7b8`
+- cursor: `not-allowed`
+- opacity: `0.7`
 
-Add a button in the Tasks section near the filter buttons (per FRD):
-- `<button type="button" id="clear-completed" class="clear-completed">Clear completed</button>`
+### 3) `src\main\resources\static\index.html` (optional)
+- No functional change required because JS will set disabled state during initial `loadTasks()` -> `renderTasks()`.
+- Optional enhancement: add `disabled` attribute initially to avoid a brief enabled state before JS runs:
+  - `<button ... id="clear-completed" ... disabled>Clear completed</button>`
 
-Placement proposal
-- Put it in the existing `<nav class="filters"> ... </nav>` container as the last control, or directly beneath it in a small action row.
-
-Accessibility
-- Button label text is already descriptive.
-
-### File: `src/main/resources/static/app.js` (change)
-
-Add element reference:
-- `const clearCompletedButton = document.querySelector("#clear-completed");`
-
-Add function:
-- `async function clearCompletedTasks()`
-  - Call: `await request("/api/tasks?done=true", { method: "DELETE" });`
-  - Update local state: `tasks = tasks.filter(task => !task.done);`
-  - Call `renderTasks();`
-  - Clear error: `showError("");`
-
-Add event binding:
-- If button exists, `addEventListener("click", ...)` to invoke `clearCompletedTasks()`.
-
-Error handling behavior (per FRD)
-- On error, do **not** change `tasks`; show error message; keep current list displayed.
-
-State preservation
-- Do not touch `selectedFilter` or `searchQuery`; `renderTasks()` already respects them.
-
-### File: `src/main/resources/static/style.css` (optional change)
-- Add minimal styling so the new button visually aligns with filter buttons.
-- If the existing `.filters` uses button styling already, reuse `filter-button` class or apply similar styles.
-
-## DTOs and schema
-
-### Existing `Task` JSON
-- `id` (number, integer)
-- `title` (string)
-- `done` (boolean)
-
-### New API (no DTO)
-- `DELETE /api/tasks?done=true`
-  - Request body: none
-  - Response: none (`204`)
+## DTOs and data schema
+- No changes.
+- Task JSON stays:
+  - `id: number (int)`
+  - `title: string`
+  - `done: boolean`
 
 ## Validation and error handling rules
-
-### Backend
-- For `DELETE /api/tasks`:
-  - If query param `done` is missing: respond `400` with error envelope.
-  - If query param `done` is not `true`: respond `400` with error envelope.
-  - If `done=true`: always respond `204` even if 0 tasks are removed.
-
-### Frontend
-- On successful clear: remove completed tasks from local `tasks` array and rerender.
-- On failure: keep `tasks` unchanged; show server-provided message in `#error-message`.
+- UI must not call `clearCompletedTasks()` when there are no completed tasks.
+- If the user previously had completed tasks and the clear request fails (network/server), the button should remain enabled because `tasks` still contains completed items (no local mutation occurs on failure).
+- Existing error rendering via `showError()` remains unchanged.
 
 # 4. Wireframes
 
-## Main screen (Tasks section updated)
+## Main screen (filters row showing disabled Clear completed)
 
+```
 +--------------------------------------------------+
 | Keeper Tasks                                     |
-|--------------------------------------------------|
-| Task title [______________] [Add]                |
+|                                                  |
+| Task title  [____________________] [Add]         |
 | (error message area)                             |
-|--------------------------------------------------|
-| Tasks                                            |
-| Search tasks [______________]                    |
-| [All] [Active] [Done] [Clear completed]          |
-|--------------------------------------------------|
-| (task list)                                      |
-|  [ ] Buy milk                          [Delete]  |
-|  [x] File taxes                        [Delete]  |
-|--------------------------------------------------|
-| (empty message) "No tasks yet." /               |
-|                "No tasks match this filter."     |
+|                                                  |
+| Search tasks [__________________________]         |
+|                                                  |
+| [All] [Active] [Done]      [Clear completed]     |
+|                         (disabled / muted)       |
+|                                                  |
+| - [ ] Buy milk                          [Delete] |
+| - [ ] Read book                         [Delete] |
+|                                                  |
+| (empty-message when applicable)                  |
 +--------------------------------------------------+
+```
+
+State transitions:
+- When any task is checked done -> “Clear completed” becomes enabled.
+- When the last done task is unchecked or deleted/cleared -> becomes disabled.
