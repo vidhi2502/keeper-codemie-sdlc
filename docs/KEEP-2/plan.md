@@ -1,42 +1,47 @@
 Pipeline key: KEEP-2
 
 ## Overview
-Implement KEEP-128 entirely on the frontend by adding a search input to the Tasks section and extending the existing client-side filtering logic. Update `visibleTasks()` to apply the current status filter first and then apply a trimmed, case-insensitive substring match on task titles. Keep the search term in JS state so it persists while switching All/Active/Done. Finally, add lightweight automated tests to lock in the combined filter behavior and empty-state messaging.
+Implement KEEP-133 by adding a bulk-delete capability on the backend first (repository/service/controller), exposing it as `DELETE /api/tasks?done=true` returning 204. Then wire the frontend “Clear completed” button to call that endpoint, update the local `tasks` array, and rerender without disturbing the current filter/search state. Finally, add automated tests at the controller/service/repository layer to cover validation (missing/invalid query param), idempotency (0 completed tasks), and successful deletion.
 
-## KEEP-128 — Search box to filter tasks by text (works with All/Active/Done)
+## Story: KEEP-133 — “Clear completed” bulk action
 
-1. **Add search input to Tasks section**
-   - Description: Add a labeled search input near the existing All/Active/Done filters so users can type to filter tasks. Ensure the label is associated via `for`/`id` and the input has an appropriate placeholder.
+1. Add repository/service support for clearing completed tasks
+   - Description: Extend the in-memory repository with a synchronized bulk delete method that removes all tasks with `done == true` and returns a removed count. Add a `TaskService.clearCompleted()` method that delegates to the repository.
    - Files: 
-     - `src\main\resources\static\index.html`
-   - Done when: The UI shows a “Search tasks” input in the Tasks section and it is focusable/typable in the browser.
+     - src\main\java\com\keeper\task\TaskRepository.java
+     - src\main\java\com\keeper\task\TaskService.java
+   - Done when: Running the app and calling the service from a debugger (or unit test) removes only completed tasks and leaves active tasks intact.
    - Estimate: S
 
-2. **Implement combined status + text filtering and empty states**
-   - Description: Store a `searchQuery` value in `app.js`, wire an `input` event handler on `#task-search`, and update `visibleTasks()` to apply the existing status filter followed by case-insensitive, trimmed substring matching on `task.title`. Update `renderTasks()` empty-state logic to show “No tasks yet.” only when `tasks.length === 0`, otherwise “No tasks match this filter.” when the combined filter yields zero results.
+2. Expose `DELETE /api/tasks?done=true` endpoint in TaskController
+   - Description: Add a new `@DeleteMapping` on `/api/tasks` that requires a query parameter `done=true`; if missing or not exactly `true`, throw `InvalidTaskRequestException` so the existing error envelope returns 400. On success, call `taskService.clearCompleted()` and return `204 No Content`.
    - Files:
-     - `src\main\resources\static\app.js`
-   - Done when: Typing filters tasks live; switching All/Active/Done keeps the search term and applies both filters; clearing the search restores the status-only view; empty message matches the FRD rules.
+     - src\main\java\com\keeper\task\TaskController.java
+   - Done when: A manual request to `/api/tasks?done=true` returns 204 and completed tasks are removed from subsequent `GET /api/tasks` responses.
    - Estimate: M
 
-3. **Style the search row to match existing layout**
-   - Description: Add minimal CSS for the search container and input so it aligns visually with the rest of the form controls (spacing, width). Keep changes minimal and consistent with current styles.
+3. Add “Clear completed” button and frontend wiring
+   - Description: Add a `#clear-completed` button near the filter buttons. In `app.js`, bind a click handler that calls `DELETE /api/tasks?done=true`; on success filter completed tasks out of the local `tasks` array and call `renderTasks()`; on failure keep the list unchanged and display the error via `showError()`.
    - Files:
-     - `src\main\resources\static\style.css`
-   - Done when: The search input looks consistent with the existing UI (reasonable spacing and width) when viewed in the browser.
-   - Estimate: S
+     - src\main\resources\static\index.html
+     - src\main\resources\static\app.js
+     - src\main\resources\static\style.css (only if needed for alignment with existing controls)
+   - Done when: In the browser, clicking “Clear completed” removes all done items without a page reload, preserving the current filter and search text.
+   - Estimate: M
 
-4. **Add automated tests for combined filtering behavior**
-   - Description: Add/extend tests to validate the new `visibleTasks()` behavior (case-insensitive match, trimmed query, combination with All/Active/Done) and the empty-state text rules (“No tasks yet.” vs “No tasks match this filter.”). Prefer JS-unit-level testing if already present; otherwise, add a minimal approach consistent with the repo’s current test setup.
+4. Add automated tests for bulk clear behavior
+   - Description: Add/extend tests to cover: repository deletes only completed; controller returns 400 for missing/invalid `done` query param; controller returns 204 for `done=true`; repeated calls are idempotent; and active tasks remain. Prefer adding focused unit tests (repository/service) and WebMvc tests (controller).
    - Files:
-     - `src\test\java\com\keeper\task\TaskApiIntegrationTest.java` (only if adding a small smoke check for static content)
-     - `src\main\resources\static\app.js` (only if small refactor needed to make filter logic testable)
-   - Done when: Automated tests run green and cover at least: (1) active+search, (2) done+search, (3) trimming/case-insensitivity, (4) correct empty-state message conditions.
+     - src\test\java\com\keeper\task\TaskRepositoryTest.java (new)
+     - src\test\java\com\keeper\task\TaskServiceTest.java
+     - src\test\java\com\keeper\task\TaskControllerTest.java
+   - Done when: `mvn test` passes locally and the new tests exercise the bulk-clear endpoint and repository logic.
    - Estimate: M
 
 ## Dependencies and risks
-- Risk: Current repository may not have any JS test harness; adding one might exceed scope. Mitigation: keep test changes minimal and aligned with existing Java test infrastructure (e.g., static HTML smoke check) or refactor filter logic into small pure functions to enable lightweight testing.
-- Dependency: The new DOM element `#task-search` must exist before `app.js` queries it (it currently uses `defer`, so this should be safe).
+- Must ensure the new `@DeleteMapping` on `/api/tasks` does not conflict with the existing `@DeleteMapping("/{id}")` mapping; Spring should disambiguate by path, but tests will confirm.
+- Frontend relies on the local `tasks` array being the source of truth; ensure the clear action updates it only after a successful API response.
+- Query-param validation is intentionally strict (`done` must be exactly `true`); ensure error messages remain consistent with the existing `INVALID_REQUEST` handling.
 
 ## Overall implementation order
-1. KEEP-128
+1. KEEP-133
