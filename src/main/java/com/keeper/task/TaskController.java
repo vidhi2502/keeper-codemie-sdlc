@@ -1,6 +1,5 @@
 package com.keeper.task;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -57,18 +56,26 @@ public class TaskController {
     }
 
     /**
-     * Changes a task's completion state.
+     * Partially updates a task.
      *
      * @param id task identifier
-     * @param request completion-state request
+     * @param request update request
      * @return updated task
      */
     @PatchMapping("/{id}")
     public Task updateTask(@PathVariable long id, @RequestBody UpdateTaskRequest request) {
-        if (request == null || request.done() == null || !request.done().isBoolean()) {
-            throw new InvalidTaskRequestException("The done field must be a boolean.");
+        if (request == null) {
+            throw new InvalidTaskRequestException("At least one field (done or title) is required.");
         }
-        return taskService.setDone(id, request.done().booleanValue());
+
+        Boolean done = request.done();
+        String title = request.title();
+
+        if (done == null && title == null) {
+            throw new InvalidTaskRequestException("At least one field (done or title) is required.");
+        }
+
+        return taskService.updateTask(id, done, title);
     }
 
     /**
@@ -110,10 +117,11 @@ public class TaskController {
     }
 
     /**
-     * Request body for task completion updates.
+     * Request body for task updates.
      *
      * @param done desired completion state
+     * @param title desired task title
      */
-    public record UpdateTaskRequest(JsonNode done) {
+    public record UpdateTaskRequest(Boolean done, String title) {
     }
 }

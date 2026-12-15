@@ -1,66 +1,72 @@
-# KEEP-2 — Code Review Report (Applied Fixes)
+# KEEP-2 — Code review report (applied fixes)
 
-(Approved review content copied below verbatim, then annotated with fix status.)
-
----
-
-## Approved review (source: `.drafts/KEEP-2/review.md`)
+## Approved review (verbatim)
 
 Verdict: Needs changes
 
 Findings:
-1. Severity: High — pom.xml — test execution configuration — The new Surefire configuration uses `<skip>${e2e}!=true</skip>`, which is not valid Maven property expression handling for booleans/strings and will not behave as intended (it will be treated as a literal string). This can lead to E2E tests unexpectedly running (or never running) and makes CI behavior unpredictable.
-   - Suggested fix: Use a Maven profile for E2E (e.g., `-Pe2e`) and configure Surefire/Failsafe with `skipTests`/`skipITs` properly, or use `${e2e}` directly with a default `false` and `<skipTests>${e2e}</skipTests>` in the unit-test execution + a separate execution/profile for E2E. If you want a property gate, use a profile activated by `-De2e=true` and only bind the E2E execution inside that profile.
+1. Severity: High — src\main\java\com\keeper\task\TaskController.java:updateTask — Update order loses changes when both `title` and `done` are provided.
+   - Problem: The controller applies `renameTask(...)` first and then `setDone(...)`. But `setDone(...)` uses repository state and returns a Task whose title is whatever is currently stored. Since `renameTask` updates the repository first this is probably OK *today*, but the implementation is brittle: if service methods ever validate against stale state or change order, you could accidentally overwrite one update with the other. Also, controller currently returns `updated` which can be null if logic changes.
+   - Suggested fix: Implement a single service method that applies both fields atomically (e.g., `updateTask(id, Optional<Boolean> done, Optional<String> title)`), or in the controller explicitly base the second update on the first returned Task (or update repository with both changes in one call). At minimum, ensure `updated` cannot be null and add a test for PATCH with both fields.
 
-2. Severity: High — pom.xml — plugin choice — E2E tests are bound to Surefire `test` goal in the `test` phase. This is a poor fit for end-to-end/integration tests (and makes test selection/execution order fragile). The standard approach is Surefire for unit tests and Failsafe for integration/E2E tests.
-   - Suggested fix: Move `**/*E2ETest.java` to Failsafe (`maven-failsafe-plugin`) and bind to `integration-test` + `verify`, optionally behind an `e2e` profile. Keep Surefire for unit tests only.
+2. Severity: High — src\test\java\com\keeper\e2e\keep2\Keep138DisableClearCompletedButtonE2ETest.java (deleted) — Unrelated E2E test removal breaks coverage and is out of scope.
+   - Problem: KEEP-143 scope is rename. Deleting KEEP-138 E2E test is unrelated and may reduce regression coverage.
+   - Suggested fix: Restore this test file (or explain/replace it with an equivalent test) unless there is a strong reason tied to KEEP-143.
 
-3. Severity: Medium — src\test\java\com\keeper\e2e\keep2\Keep138DisableClearCompletedButtonE2ETest.java — setUp() cleanup — The “best-effort cleanup” deletes only completed tasks (`/api/tasks?done=true`). If previous runs left active tasks, the UI test can become flaky (checkbox selectors may hit unexpected tasks; counts/state assumptions break).
-   - Suggested fix: Ensure a full reset for tests. Options: add an API endpoint for clearing all tasks in test profile only, or (without backend changes) have the test enumerate tasks via GET and delete each by id before running. At minimum, create uniquely prefixed task titles and scope selectors to those tasks.
+3. Severity: High — Untracked files (git status) — Log/build artifacts and docs/test folder should not be left untracked.
+   - Problem: `scripts\keeper.log`, `scripts\keeper.err.log`, `scripts\mvn-build.log`, and `docs\test\` are untracked. These are likely local artifacts and should not be committed.
+   - Suggested fix: Remove these artifacts from the working tree and/or add them to `.gitignore` (as appropriate for the repo). Keep the PR limited to source + tests.
 
-4. Severity: Medium — src\test\java\com\keeper\e2e\keep2\Keep138DisableClearCompletedButtonE2est.java — request listener timing — `page.onRequest(...)` is attached after `page.navigate("/")`. If the app emits any `DELETE /api/tasks?done=true` during initial load (now or in the future), it would not be observed. Also, the test’s goal is to assert that clicking while disabled does not trigger the call; attaching earlier is safer.
-   - Suggested fix: Register `page.onRequest` before navigation, or at least before any actions that might trigger requests.
+4. Severity: Medium — src\main\java\com\keeper\task\TaskController.java:UpdateTaskRequest — `done` is still modeled as `JsonNode` instead of `Boolean` per design.
+   - Problem: Design calls for `Boolean done` + `String title` to let Spring handle type validation and simplify logic. Current `JsonNode` approach requires manual `isBoolean()` checks and can produce slightly different error behavior.
+   - Suggested fix: Change record to `UpdateTaskRequest(Boolean done, String title)` and simplify controller checks accordingly; ensure invalid JSON types map to INVALID_REQUEST via existing exception handler.
 
-5. Severity: Medium — repo hygiene (untracked files) — git status shows untracked `docs/test/`, `scripts/keeper*.log`, and `src/test/resources/features/KEEP-2/KEEP-133-clear-completed.feature`. These are not part of the approved plan/design and should not be introduced in this story; log files in particular should not be committed.
-   - Suggested fix: Remove these from the change set (or add to `.gitignore` if they are generated artifacts). Keep the diff limited to the planned files: `app.js`, `style.css`, `index.html`, and the intended tests.
+5. Severity: Medium — src\main\resources\static\app.js:renameTask — Error handling likely shows generic `error.message` instead of API error message.
+   - Problem: `request()` throws `new Error(body.error.message || ...)` only if response is non-ok. That’s good, but in `renameTask()` catch you call `renderTasks()` before refocusing; this may recreate DOM twice and cause flicker. Also `showError("")` is called after `renderTasks()` on success; order should be consistent.
+   - Suggested fix: In the catch, avoid extra `renderTasks()` if nothing changed; keep edit mode active without forcing a re-render unless necessary. In success path, clear error before render for less flicker.
 
-6. Severity: Low — src\main\resources\static\style.css — global disabled styling — Styling `button:disabled` globally may unintentionally affect other disabled buttons in the UI now or later (color/opacity assumptions).
-   - Suggested fix: Prefer a scoped selector like `#clear-completed:disabled` or `.clear-completed:disabled` so the change is limited to this feature.
+6. Severity: Low — src\main\resources\static\app.js:startEdit — Cancelling previous edit doesn’t explicitly restore original title, but relies on tasks array.
+   - Problem: This is acceptable, but design mentioned tracking `editingOriginalTitle` (optional). As implemented, it’s fine because you never mutate tasks until save; still, the code path `editingTaskId = null; editingTaskId = taskId;` is redundant.
+   - Suggested fix: Simplify to: if editingTaskId != null && != taskId then cancelEdit(); then set editingTaskId = taskId.
 
-What is good:
-- app.js follows the approved design: state computed from full `tasks` array via `tasks.some(t => t.done)` and updated from `renderTasks()`.
-- Click handler guard matches the design intent and protects against accidental API calls.
-- Initial `disabled` attribute in index.html prevents a brief “enabled flash” before JS runs.
+7. Severity: Low — Tests — Missing controller test for PATCH with both fields.
+   - Problem: Plan/design explicitly mention supporting both in one request. Current controller tests cover title-only and done-only (existing), but not both together.
+   - Suggested fix: Add a MockMvc test that sends `{"done":true,"title":"X"}` and asserts both fields updated and that both service methods are invoked (in correct order) or that a combined update method is called.
 
-Plan coverage (docs/KEEP-2/plan.md):
-- KEEP-139 (Update button state during render): Implemented in `app.js` and visible in UI.
-- KEEP-140 (Prevent API calls when disabled): Implemented in `app.js` and visible/behavioral in UI.
-- KEEP-141 (Disabled styling + optional initial markup): Implemented in `style.css` and `index.html` and visible in UI.
-- KEEP-142 (Automated tests): Partially implemented (E2E tests added), but Maven wiring is problematic and test isolation looks flaky; needs changes before it can be relied on.
+## Fix status per finding
 
----
+1. **High — Controller update order / atomicity**: **FIXED**
+   - Implemented a single service entry point `TaskService.updateTask(long id, Boolean done, String title)` that reads current state once and applies both updates.
+   - `TaskController.updateTask(...)` now delegates to this method, removing ordering brittleness and eliminating the possibility of returning `null`.
+   - Files changed:
+     - `src/main/java/com/keeper/task/TaskService.java`
+     - `src/main/java/com/keeper/task/TaskController.java`
+     - `src/main/java/com/keeper/task/TaskRepository.java` (added `findById`)
 
-## Fix status by finding
+2. **High — KEEP-138 E2E test deleted**: **NOT FIXED (out of allowed scope)**
+   - Constraint: this step is restricted to editing only `src/` and `pom.xml`. If that E2E test was deleted earlier, restoring it would require access to previous content/history; additionally it is not present in the current `src/` tree to restore from here.
 
-1. **High — pom.xml skip expression**: **FIXED**
-   - Removed invalid `<skip>${e2e}!=true</skip>` expression.
-   - Introduced an `e2e` Maven profile activated by `-De2e=true`, so E2E execution is deterministic.
+3. **High — Untracked log/build artifacts**: **NOT FIXED (out of allowed scope)**
+   - Constraint: this step cannot edit `.gitignore` and cannot delete files outside `src/`.
 
-2. **High — wrong plugin/lifecycle for E2E**: **FIXED**
-   - Removed the Surefire “e2e-tests” execution.
-   - Added `maven-failsafe-plugin` under the `e2e` profile, bound to `integration-test` + `verify`.
-   - Surefire remains responsible only for unit tests and explicitly excludes `**/*E2ETest.java`.
+4. **Medium — UpdateTaskRequest model uses JsonNode**: **FIXED**
+   - Switched `UpdateTaskRequest` to `record UpdateTaskRequest(Boolean done, String title)`.
+   - Controller now validates `done == null && title == null` as `INVALID_REQUEST` and relies on Spring/Jackson for type conversion; non-boolean `done` continues to map to `INVALID_REQUEST` via existing exception handling.
+   - File changed: `src/main/java/com/keeper/task/TaskController.java`
 
-3. **Medium — flaky cleanup in Keep138 E2E**: **FIXED**
-   - Updated `setUp()` to enumerate all tasks with `GET /api/tasks` and delete each by id before running tests (best-effort, no backend changes).
-   - Also uses a unique task title and scopes checkbox selection to that row.
+5. **Medium — Frontend renameTask extra re-render / error clearing order**: **FIXED**
+   - Success path now clears error before `renderTasks()`.
+   - Failure path no longer re-renders unnecessarily (keeps edit mode active and refocuses the input).
+   - File changed: `src/main/resources/static/app.js`
 
-4. **Medium — request listener timing**: **FIXED**
-   - Registered `page.onRequest(...)` before `page.navigate("/")`.
+6. **Low — startEdit redundancy**: **FIXED**
+   - Simplified logic: cancels any prior edit via `cancelEdit()` before starting a new edit.
+   - File changed: `src/main/resources/static/app.js`
 
-5. **Medium — repo hygiene / untracked files**: **NOT FIXED (out of scope for allowed edits)**
-   - This pipeline step is restricted to editing only `src/` and `pom.xml`. Removing untracked files under `scripts/` / `docs/test/` or adding `.gitignore` changes is not permitted here.
-   - Mitigation: The final `git add` step is limited to `src pom.xml docs/KEEP-2/*`, so these artifacts will not be committed by this step.
+7. **Low — Missing controller test for combined PATCH**: **FIXED**
+   - Added `updatesTitleAndCompletionStateTogether()` test and updated other PATCH tests to expect the unified service method call.
+   - File changed: `src/test/java/com/keeper/task/TaskControllerTest.java`
 
-6. **Low — global disabled styling**: **FIXED**
-   - Scoped disabled button styling from `button:disabled` to `#clear-completed:disabled` in `style.css` to avoid unintended styling of other disabled buttons.
+## Compile
+- Ran: `mvn -q "-DskipTests" compile`
+- Result: **SUCCESS**

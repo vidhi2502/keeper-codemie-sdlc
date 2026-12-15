@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class TaskRepositoryTest {
@@ -39,5 +40,19 @@ class TaskRepositoryTest {
         assertTrue(repository.findAll().isEmpty());
         assertEquals(0, repository.deleteCompleted());
         assertTrue(repository.findAll().isEmpty());
+    }
+
+    @Test
+    void updateTitlePreservesOrder() {
+        TaskRepository repository = new TaskRepository();
+
+        Task first = repository.add("first");
+        Task second = repository.add("second");
+
+        Task renamed = repository.updateTitle(first.id(), "renamed").orElseThrow();
+
+        assertEquals("renamed", renamed.title());
+        assertEquals(first.id(), renamed.id());
+        assertEquals(List.of(first.id(), second.id()), repository.findAll().stream().map(Task::id).toList());
     }
 }

@@ -29,14 +29,54 @@ public class TaskService {
      * @throws InvalidTaskTitleException if title is blank or over 100 code points
      */
     public Task createTask(String title) {
-        String normalized = trimUnicodeWhitespace(title);
-        if (normalized.isEmpty()) {
-            throw new InvalidTaskTitleException("Title must not be empty.");
-        }
-        if (normalized.codePointCount(0, normalized.length()) > MAX_TITLE_CODE_POINTS) {
-            throw new InvalidTaskTitleException("Title must be 100 characters or fewer.");
-        }
+        String normalized = validateAndNormalizeTitle(title);
         return repository.add(normalized);
+    }
+
+    /**
+     * Partially updates an existing task.
+     *
+     * @param id task identifier
+     * @param done desired completion state (optional)
+     * @param title desired title (optional)
+     * @return updated task
+     * @throws InvalidTaskTitleException if title is blank or over 100 code points
+     * @throws TaskNotFoundException if the task does not exist
+     */
+    public Task updateTask(long id, Boolean done, String title) {
+        Task current = repository.findById(id).orElseThrow(() -> new TaskNotFoundException(id));
+
+        String updatedTitle = current.title();
+        if (title != null) {
+            updatedTitle = validateAndNormalizeTitle(title);
+        }
+
+        boolean updatedDone = current.done();
+        if (done != null) {
+            updatedDone = done;
+        }
+
+        if (!updatedTitle.equals(current.title())) {
+            repository.updateTitle(id, updatedTitle).orElseThrow(() -> new TaskNotFoundException(id));
+        }
+        if (updatedDone != current.done()) {
+            repository.updateDone(id, updatedDone).orElseThrow(() -> new TaskNotFoundException(id));
+        }
+
+        return repository.findById(id).orElseThrow(() -> new TaskNotFoundException(id));
+    }
+
+    /**
+     * Renames an existing task.
+     *
+     * @param id task identifier
+     * @param title raw title
+     * @return updated task
+     * @throws InvalidTaskTitleException if title is blank or over 100 code points
+     * @throws TaskNotFoundException if the task does not exist
+     */
+    public Task renameTask(long id, String title) {
+        return updateTask(id, null, title);
     }
 
     /**
@@ -57,7 +97,7 @@ public class TaskService {
      * @throws TaskNotFoundException if the task does not exist
      */
     public Task setDone(long id, boolean done) {
-        return repository.updateDone(id, done).orElseThrow(() -> new TaskNotFoundException(id));
+        return updateTask(id, done, null);
     }
 
     /**
@@ -77,6 +117,17 @@ public class TaskService {
      */
     public void clearCompleted() {
         repository.deleteCompleted();
+    }
+
+    private String validateAndNormalizeTitle(String title) {
+        String normalized = trimUnicodeWhitespace(title);
+        if (normalized.isEmpty()) {
+            throw new InvalidTaskTitleException("Title must not be empty.");
+        }
+        if (normalized.codePointCount(0, normalized.length()) > MAX_TITLE_CODE_POINTS) {
+            throw new InvalidTaskTitleException("Title must be 100 characters or fewer.");
+        }
+        return normalized;
     }
 
     private String trimUnicodeWhitespace(String value) {

@@ -151,6 +151,11 @@ h2 {
     border-radius: 0.4rem;
 }
 
+.task-item.editing {
+    border-color: #315ea8;
+    box-shadow: 0 0 0 2px rgb(49 94 168 / 15%);
+}
+
 .task-toggle {
     display: flex;
     align-items: center;
@@ -170,6 +175,32 @@ h2 {
 
 .task-title.completed {
     text-decoration: line-through;
+}
+
+.task-edit-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid #8390a0;
+    border-radius: 0.4rem;
+}
+
+.task-actions {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 0.5rem;
+}
+
+.edit-button {
+    flex: 0 0 auto;
+    color: #244b8c;
+    background: #fff;
+}
+
+.edit-button:hover {
+    color: #fff;
+    background: #244b8c;
 }
 
 .delete-button {

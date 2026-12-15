@@ -1,28 +1,37 @@
-# KEEP-2 — Changes Summary
+# KEEP-2 — Changes summary
 
-## Story: KEEP-138 — Disable/disable “Clear completed” when there are no completed tasks
+## KEEP-2 / KEEP-143 — Inline edit task title (rename) + review fixes
+
+### Backend
+- **src/main/java/com/keeper/task/TaskController.java**
+  - Changed `UpdateTaskRequest` from `(JsonNode done, String title)` to `(Boolean done, String title)`.
+  - Simplified PATCH validation to `done == null && title == null`.
+  - Delegates PATCH handling to `TaskService.updateTask(...)` to apply `done` and `title` atomically.
+
+- **src/main/java/com/keeper/task/TaskService.java**
+  - Added `updateTask(long id, Boolean done, String title)` that:
+    - loads current task state once,
+    - validates/normalizes title if provided,
+    - applies title and done updates safely,
+    - returns the final updated task.
+  - Refactored `renameTask(...)` and `setDone(...)` to call `updateTask(...)`.
+
+- **src/main/java/com/keeper/task/TaskRepository.java**
+  - Added `findById(long id)` used by the new atomic update path.
 
 ### Frontend
-- **src/main/resources/static/style.css**
-  - **What changed:** Scoped disabled styling from a global `button:disabled` selector to `#clear-completed:disabled`.
-  - **Why:** Avoid unintended styling changes to other disabled buttons now or in future UI changes.
+- **src/main/resources/static/app.js**
+  - `startEdit(...)`: simplified to cancel any previous edit via `cancelEdit()`.
+  - `renameTask(...)`: clears error before re-render on success and avoids unnecessary `renderTasks()` on error to reduce flicker while keeping edit mode active.
 
-### E2E tests
-- **src/test/java/com/keeper/e2e/keep2/Keep138DisableClearCompletedButtonE2ETest.java**
-  - **What changed:**
-    - Improved test isolation: performs a best-effort full reset by calling `GET /api/tasks` and deleting each task by id.
-    - Uses a unique task title per run and scopes checkbox selection to the matching row.
-    - Registers request listener before navigation in the request-assertion test.
-    - Updated run instruction comment to reflect Failsafe/profile execution.
-  - **Why:** Reduce flakiness across local/CI runs and ensure request observation is reliable.
+### Tests
+- **src/test/java/com/keeper/task/TaskControllerTest.java**
+  - Updated PATCH tests to expect `TaskService.updateTask(...)` rather than `setDone(...)` / `renameTask(...)` directly.
+  - Added test `updatesTitleAndCompletionStateTogether()` for PATCH requests containing both `done` and `title`.
 
-### Build / test execution wiring
-- **pom.xml**
-  - **What changed:**
-    - Removed invalid Surefire gating (`<skip>${e2e}!=true</skip>`) and removed the Surefire execution that ran E2E tests in the `test` phase.
-    - Added property default `<e2e>false</e2e>`.
-    - Added an `e2e` Maven profile activated by `-De2e=true` that configures `maven-failsafe-plugin` to run `**/*E2ETest.java` in `integration-test` + `verify`.
-  - **Why:** Make E2E execution deterministic and follow Maven conventions (Surefire = unit tests; Failsafe = integration/E2E).
+## Documentation
+- **docs/KEEP-2/code-review-report.md**
+  - Contains the approved review (verbatim) and a per-finding fix status with implementation notes.
 
-## Notes / constraints
-- Review finding about removing untracked files under `scripts/` / `docs/test/` could not be addressed because this step is restricted to editing only `src/` and `pom.xml`.
+- **docs/KEEP-2/changes-summary.md**
+  - This file.

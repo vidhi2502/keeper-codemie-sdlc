@@ -63,6 +63,29 @@ class TaskServiceTest {
     }
 
     @Test
+    void preservesCreationOrderWhenRenamingTask() {
+        Task first = service.createTask("first");
+        Task second = service.createTask("second");
+
+        Task renamed = service.renameTask(first.id(), "renamed");
+
+        assertEquals("renamed", renamed.title());
+        assertEquals(List.of(first.id(), second.id()),
+                service.listTasks().stream().map(Task::id).toList());
+    }
+
+    @Test
+    void rejectsRenameWhenTitleBlankOrTooLong() {
+        Task task = service.createTask("title");
+
+        assertThrows(InvalidTaskTitleException.class, () -> service.renameTask(task.id(), " "));
+
+        String hundredCodePoints = "\uD83D\uDE00".repeat(100);
+        assertThrows(InvalidTaskTitleException.class,
+                () -> service.renameTask(task.id(), hundredCodePoints + "x"));
+    }
+
+    @Test
     void storesOneThousandTasks() {
         for (int index = 0; index < 1000; index++) {
             service.createTask("task-" + index);
@@ -80,6 +103,7 @@ class TaskServiceTest {
         assertTrue(service.listTasks().isEmpty());
         assertThrows(TaskNotFoundException.class, () -> service.deleteTask(task.id()));
         assertThrows(TaskNotFoundException.class, () -> service.setDone(999, true));
+        assertThrows(TaskNotFoundException.class, () -> service.renameTask(999, "missing"));
     }
 
     @Test

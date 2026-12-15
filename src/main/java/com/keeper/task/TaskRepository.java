@@ -38,6 +38,16 @@ public class TaskRepository {
     }
 
     /**
+     * Finds a task by id.
+     *
+     * @param id task identifier
+     * @return task if present
+     */
+    public synchronized Optional<Task> findById(long id) {
+        return Optional.ofNullable(tasks.get(id));
+    }
+
+    /**
      * Replaces the completion value without changing task order.
      *
      * @param id task identifier
@@ -51,6 +61,24 @@ public class TaskRepository {
         }
 
         Task updated = new Task(current.id(), current.title(), done);
+        tasks.put(id, updated);
+        return Optional.of(updated);
+    }
+
+    /**
+     * Replaces a task title without changing task order.
+     *
+     * @param id task identifier
+     * @param title validated title to store
+     * @return updated task, or empty if the identifier is unknown
+     */
+    public synchronized Optional<Task> updateTitle(long id, String title) {
+        Task current = tasks.get(id);
+        if (current == null) {
+            return Optional.empty();
+        }
+
+        Task updated = new Task(current.id(), title, current.done());
         tasks.put(id, updated);
         return Optional.of(updated);
     }
