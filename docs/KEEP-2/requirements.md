@@ -1,43 +1,50 @@
-## 1) Overview
-This FRD covers adding a client-side “Search tasks…” input to the Keeper Tasks page so users can quickly narrow the visible task list by a title substring. The search shall work in combination with the existing All/Active/Done status filters. The search shall not change stored task data and shall not require any backend/API changes. The empty-state message shall reflect when no tasks match the current filter+search criteria.
+# Functional Requirements Document (FRD) — Keeper Enhancements
 
-## 2) Stories
+## Overview
+This FRD defines the requirements for adding a text search filter to the Keeper Tasks web app. The enhancement introduces a “Search tasks” input that filters the currently displayed task list as the user types. The search must work in combination with the existing filter buttons (All / Active / Done) and must not require any backend/API changes, since filtering will be performed client-side on the already-loaded task list.
 
-### KEEP-123 — Search box (filter by title substring)
+## KEEP-128 — Search box to filter tasks by text (works with All/Active/Done)
 
-#### Functional requirements
-1. The system shall display a text input labeled/placeholdered “Search tasks…” above the task list to allow users to filter tasks by title substring.
-2. The system shall filter the displayed task list as the user types in the search input (no additional button click required).
-3. The system shall apply the search filter in combination with the currently selected status filter (All/Active/Done), such that only tasks matching both criteria are shown.
-4. The system shall treat the search as a substring match against each task’s title.
-5. The system shall make the search matching case-insensitive (e.g., searching “pay” matches “Pay Rent”).
-6. The system shall restore the full list for the currently selected status filter when the search input is cleared.
-7. The system shall update the empty-state message visibility and text based on the combined results of status filter + search.
+### Functional requirements
+1. The system shall display a search input labeled “Search tasks” in the Tasks section of the page.
+2. The system shall filter the displayed task list by the current search text as the user types (no explicit “Search” button required).
+3. The system shall treat the search as case-insensitive substring matching against each task’s title.
+4. The system shall apply the search filter in combination with the selected status filter:
+   1) All: consider all tasks, then apply text search.
+   2) Active: consider only tasks with done = false, then apply text search.
+   3) Done: consider only tasks with done = true, then apply text search.
+5. The system shall restore the status-filter-only view when the search input is cleared.
+6. The system shall preserve the user’s current search text when the user switches between All / Active / Done.
+7. The system shall update the empty-state message based on the combined filters:
+   - If there are zero total tasks: show “No tasks yet.”
+   - If there are tasks, but none match the combined status + search filters: show “No tasks match this filter.”
 
-#### Acceptance criteria (checkable on screen)
-- A “Search tasks…” input is visible above the task list.
-- Typing text into the search input immediately reduces the visible tasks to those whose titles contain that text (case-insensitive substring).
-- Switching between All/Active/Done while a search query is present updates the visible list to match both the selected filter and the query.
-- Clearing the search input shows all tasks again for the currently selected filter.
-- When no tasks match the combined filter+search, the empty message is shown and indicates no tasks match the current criteria (instead of showing the full list).
+### Acceptance criteria
+- When the user types a string into “Search tasks”, the list updates immediately to show only tasks whose titles contain that string (case-insensitive).
+- When the user clicks Active or Done while a search term is present, the list updates to show only tasks that match both the selected status and the search term.
+- When the user clears the search input (e.g., deleting all characters), the list shows the same tasks as before search was applied (based only on All/Active/Done).
+- With at least one task in the system, entering a search string that matches no tasks shows the empty message “No tasks match this filter.”
+- With zero tasks in the system, the empty message remains “No tasks yet.” regardless of search text.
 
-#### UI impact
-- Add a “Search tasks…” input control in `index.html` near/above the task list and filters.
-- Update list rendering behavior in `app.js` to include search text filtering and to adjust the empty-state message text to reflect search+filter state.
+### UI impact
+- Add a text input control labeled “Search tasks” in the Tasks area (near the existing All/Active/Done filter controls).
+- As the user types, the task list updates live without page refresh.
+- Empty-state messaging reflects the combined filter results as described above.
 
-#### API/data impact
-- None (no new endpoints; no change to `/api/tasks` responses; no persistence changes).
+### API/data impact
+- None (client-side filtering only; existing GET/POST/PATCH/DELETE endpoints unchanged).
 
-## 3) Non-functional requirements
-- **Validation:** Search input shall accept any text (including spaces) without throwing client-side errors; leading/trailing spaces may be treated as part of the query or trimmed, but behavior must be consistent.
-- **Error handling:** Search must remain functional even if the last API request failed previously (i.e., filtering runs on the current in-memory `tasks` array without additional network calls).
-- **Performance:** Filtering shall remain responsive for typical demo-sized lists (e.g., up to a few hundred tasks) without visible lag on keypress.
-- **Compatibility:** Must work in modern evergreen browsers supported by the existing app (no new framework dependencies).
+## Non-functional requirements
+- Validation: Search input accepts any text; leading/trailing whitespace shall be ignored for matching (i.e., trimmed before applying the filter).
+- Error handling: No new error states are introduced; existing API error messaging remains unchanged.
+- Performance: Filtering shall feel instantaneous for typical usage (e.g., up to 500 tasks) and shall not block the UI.
+- Compatibility: Must function in modern evergreen browsers supported by the current app (Chrome/Edge/Firefox/Safari) using plain JavaScript (no additional frameworks).
 
-## 4) Assumptions and out of scope
-- **Assumptions:**
-  - Search is client-side only and filters the already-loaded `tasks` array from `/api/tasks`.
-  - Task titles are treated as plain text (no HTML rendering), consistent with current `textContent` usage.
-- **Out of scope:**
-  - Server-side search queries, pagination, highlighting matched text, advanced matching (regex, fuzzy search), and persistence changes.
-  - Any new task fields beyond the existing `id`, `title`, `done`.
+## Assumptions and out of scope
+- Assumptions:
+  - All tasks are already loaded into the browser via GET /api/tasks and can be filtered locally.
+  - Task titles are plain strings as returned by the existing API.
+- Out of scope:
+  - Server-side search and query parameters (e.g., /api/tasks?query=...).
+  - Highlighting matched text in the UI.
+  - Persisting the search value across page refreshes.
