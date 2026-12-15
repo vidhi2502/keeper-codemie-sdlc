@@ -1,181 +1,194 @@
-Pipeline key: KEEP-2
-
 # 1. Architecture
 
 ## Current architecture (as-is)
-- Spring Boot 3 (Java 17) serves:
-  - Static frontend from `src/main/resources/static` (plain HTML/CSS/JS)
-  - REST API under `/api/tasks` for CRUD operations
-- Tasks are held client-side in an in-memory array (loaded via `GET /api/tasks`).
-- Backend persists tasks in-memory via `TaskRepository`.
+- Spring Boot 3 (Java 17) serves a REST API under `/api/tasks` and serves static frontend assets from `src/main/resources/static`.
+- Frontend is a single page (`index.html`) with plain JS (`app.js`) that calls the REST API via `fetch` and rerenders the task list in-memory.
+- Backend persistence is an in-memory, thread-safe `TaskRepository` backed by an insertion-ordered `LinkedHashMap<Long, Task>`.
+- Errors are returned as a JSON envelope via `ApiExceptionHandler` and displayed by the frontend in `#error-message`.
 
-## Change introduced by KEEP-128
-- Add a client-side search input to filter the displayed tasks by title.
-- No backend/API or data-model changes.
+## What changes (KEEP-133)
+- Add a bulk delete capability to remove all completed tasks (where `done == true`).
+- Backend: add a new DELETE endpoint on `/api/tasks` using a query parameter to indicate bulk clear (`?done=true`).
+- Backend: add repository + service methods to perform the bulk deletion.
+- Frontend: add a “Clear completed” button, call the new endpoint, and update the local `tasks` array to remove completed tasks, while preserving the current filter and search query.
 
 ```mermaid
 flowchart LR
-    B[Browser]
+  Browser[Browser]
+  subgraph Static[Spring Boot static resources]
+    HTML[index.html]
+    JS[app.js]
+    CSS[style.css]
+  end
 
-    subgraph FE[Frontend: static files]
-      H[index.html]
-      J[app.js]
-      C[style.css]
-    end
+  subgraph API[Spring Boot REST API]
+    C[TaskController]
+    S[TaskService]
+    R[TaskRepository\n(in-memory LinkedHashMap)]
+  end
 
-    subgraph BE[Spring Boot REST API]
-      TC[TaskController]
-      TS[TaskService]
-      TR[TaskRepository\n(in-memory)]
-    end
+  Browser --> HTML
+  Browser --> JS
+  Browser --> CSS
 
-    B -->|GET /| H
-    B -->|GET /app.js| J
-    B -->|GET /style.css| C
-
-    J -->|fetch| TC
-    TC --> TS --> TR
-
-    %% search is local
-    J -. filters locally .-> J
+  JS -->|fetch| C
+  C --> S
+  S --> R
 ```
 
 # 2. High-Level Design
 
-## KEEP-128 — Search box to filter tasks by text (works with All/Active/Done)
+## Story: KEEP-133 — “Clear completed” bulk action
 
 ### Components affected
-- Frontend:
-  - `src/main/resources/static/index.html` (add search input)
-  - `src/main/resources/static/app.js` (store current search term; apply combined filter)
-  - `src/main/resources/static/style.css` (optional minor styling to fit new input)
-- Backend: no changes.
+- Backend
+  - `TaskController`: add bulk delete route
+  - `TaskService`: add `clearCompleted()` coordinating validation and repository operation
+  - `TaskRepository`: add method to remove all completed tasks
+- Frontend
+  - `index.html`: add “Clear completed” button
+  - `app.js`: add event handler and API call
+  - (Optional) `style.css`: minor layout styling for new button if needed
 
-### New or changed endpoints
-- None.
-  - Existing endpoints remain:
-    - `GET /api/tasks`
-    - `POST /api/tasks`
-    - `PATCH /api/tasks/{id}`
-    - `DELETE /api/tasks/{id}`
+### Endpoints (new/changed)
+
+#### New: Clear completed tasks
+- **Method:** `DELETE`
+- **Path:** `/api/tasks`
+- **Query param:** `done=true` (required to trigger bulk clear)
+- **Request body:** none
+- **Success response:** `204 No Content`
+- **Error responses:**
+  - `400 Bad Request` with existing error envelope when:
+    - `done` is missing
+    - or `done` is present but not the literal string `true` (e.g., `done=false`, `done=1`)
+
+Rationale: the FRD proposes `DELETE /api/tasks?done=true`; using query param avoids introducing a brand-new resource path while keeping single delete (`/api/tasks/{id}`) intact.
 
 ### Data model changes
-- None.
-  - Uses existing `Task` JSON fields: `id: number`, `title: string`, `done: boolean`.
+- None. `Task` remains `id: long`, `title: String`, `done: boolean`.
 
-### Key decisions (with reason)
-- Client-side filtering only (reason: FRD requires no API changes and tasks are already loaded in the browser).
-- Combine filters by applying status filter first, then text search (reason: matches FRD ordering and simplifies reasoning/testing).
-- Preserve search text across filter button changes by storing `searchQuery` in JS state (reason: explicit FRD requirement).
-- Trim and lowercase query before matching (reason: FRD requires trimming and case-insensitive substring search).
-- Empty state message depends on *total tasks* vs *displayed tasks* (reason: FRD requirement differentiating “No tasks yet.” vs “No tasks match this filter.”).
+### Key decisions
+- **Use `DELETE /api/tasks?done=true` instead of `DELETE /api/tasks/completed`:** matches FRD proposal and keeps API surface minimal.
+- **Perform deletion server-side without returning a task list:** returns `204` to match current single-delete pattern; frontend already maintains and rerenders its state.
+- **Idempotent behavior when no completed tasks exist:** repository method removes 0 tasks; controller still returns `204`, meeting FRD requirement of “no error”.
 
 # 3. Low-Level Design
 
-## Files to change
+## Backend changes
 
-### 3.1 `src/main/resources/static/index.html`
-**Change summary:** add a labeled search input in the Tasks section near the filter buttons.
+### File: `src/main/java/com/keeper/task/TaskController.java` (change)
 
-**Elements to add**
-- A `<div>` or similar container (class e.g. `task-search`) placed between the `<h2>` and the filters, or between filters and list (either is acceptable as long as it’s “near” the filters).
-- A `<label for="task-search">Search tasks</label>`
-- An `<input id="task-search" type="search" autocomplete="off" placeholder="Search tasks">`
+Add a new handler method:
+- `deleteTasks(@RequestParam(name="done", required=false) String done)`
+  - If `done` is absent: throw `InvalidTaskRequestException("A done query parameter is required.")` (message can be adjusted; must be consistent/plain)
+  - If `done` is not exactly `"true"` (case-sensitive): throw `InvalidTaskRequestException("The done query parameter must be true.")`
+  - If `done` is `"true"`: call `taskService.clearCompleted()` and return `ResponseEntity.noContent().build()`
 
-**Accessibility**
-- Ensure the input is associated with its label via `for`/`id`.
-- No additional ARIA required beyond the label.
+Notes
+- Keep the existing `@DeleteMapping("/{id}")` unchanged.
+- This design intentionally does **not** accept `done=false` for a different bulk behavior; out of scope.
 
-### 3.2 `src/main/resources/static/app.js`
-**Change summary:** track search text, apply it in `visibleTasks()`, and update empty-state logic based on combined filters.
+### File: `src/main/java/com/keeper/task/TaskService.java` (change)
 
-**New state**
-- `let searchQuery = "";` (module-level)
+Add method:
+- `public void clearCompleted()`
+  - Delegates to repository bulk-delete method.
+  - No validation necessary beyond controller’s query param gate.
 
-**New DOM reference**
-- `const taskSearchInput = document.querySelector("#task-search");`
+### File: `src/main/java/com/keeper/task/TaskRepository.java` (change)
 
-**Functions to change**
+Add method:
+- `public synchronized int deleteCompleted()`
+  - Removes all entries whose `Task.done()` is `true`.
+  - Returns count removed (useful for future logging/testing; controller ignores).
 
-1) `visibleTasks()`
-- Current behavior: returns tasks filtered only by `selectedFilter`.
-- New behavior:
-  - Determine base list from `selectedFilter` (same as now).
-  - Compute normalized query:
-    - `const query = searchQuery.trim().toLowerCase();`
-  - If query is empty: return base list.
-  - Else return base list filtered by title substring:
-    - `task.title.toLowerCase().includes(query)`
+Implementation approach (conceptual)
+- Iterate over `tasks.entrySet().iterator()` and remove while iterating to avoid `ConcurrentModificationException`.
 
-2) `renderTasks()`
-- Keep rendering loop intact (still uses `visibleTasks()` result).
-- Empty message logic:
-  - If `tasks.length === 0`: message = `"No tasks yet."`
-  - Else if `displayedTasks.length === 0`: message = `"No tasks match this filter."`
-  - Else: keep hidden.
+### File: `src/main/java/com/keeper/task/ApiExceptionHandler.java` (no change expected)
+- Reuse existing `InvalidTaskRequestException -> 400 INVALID_REQUEST` mapping.
 
-**New event listener**
-- On search input `input` event:
-  - Update `searchQuery = taskSearchInput.value` (raw value; trimming is handled at filtering time).
-  - Call `renderTasks()`.
+## Frontend changes
 
-**Interaction with existing filter buttons**
-- `selectFilter(filter)` remains the same except it should not clear `searchQuery`.
-- Clicking All/Active/Done should call `renderTasks()`, which will use both the status filter and the current query.
+### File: `src/main/resources/static/index.html` (change)
 
-**Error handling**
-- No new network calls; therefore, no new error types.
-- Search filtering must not call `showError()`.
+Add a button in the Tasks section near the filter buttons (per FRD):
+- `<button type="button" id="clear-completed" class="clear-completed">Clear completed</button>`
 
-### 3.3 `src/main/resources/static/style.css`
-**Change summary:** optional styling for the search row.
+Placement proposal
+- Put it in the existing `<nav class="filters"> ... </nav>` container as the last control, or directly beneath it in a small action row.
 
-- Add styles for a new container class (e.g. `.task-search`) consistent with existing spacing.
-- Add width styling for the search input so it aligns with the task input.
+Accessibility
+- Button label text is already descriptive.
 
-(Exact CSS decisions should match existing style conventions; keep minimal.)
+### File: `src/main/resources/static/app.js` (change)
 
-## DTOs and data schema
-- No new DTOs.
-- No schema/database.
+Add element reference:
+- `const clearCompletedButton = document.querySelector("#clear-completed");`
+
+Add function:
+- `async function clearCompletedTasks()`
+  - Call: `await request("/api/tasks?done=true", { method: "DELETE" });`
+  - Update local state: `tasks = tasks.filter(task => !task.done);`
+  - Call `renderTasks();`
+  - Clear error: `showError("");`
+
+Add event binding:
+- If button exists, `addEventListener("click", ...)` to invoke `clearCompletedTasks()`.
+
+Error handling behavior (per FRD)
+- On error, do **not** change `tasks`; show error message; keep current list displayed.
+
+State preservation
+- Do not touch `selectedFilter` or `searchQuery`; `renderTasks()` already respects them.
+
+### File: `src/main/resources/static/style.css` (optional change)
+- Add minimal styling so the new button visually aligns with filter buttons.
+- If the existing `.filters` uses button styling already, reuse `filter-button` class or apply similar styles.
+
+## DTOs and schema
+
+### Existing `Task` JSON
+- `id` (number, integer)
+- `title` (string)
+- `done` (boolean)
+
+### New API (no DTO)
+- `DELETE /api/tasks?done=true`
+  - Request body: none
+  - Response: none (`204`)
 
 ## Validation and error handling rules
-- Search input:
-  - Accept any string.
-  - Matching uses `trim()` and case-insensitive substring match.
-  - Clearing search (empty or whitespace-only) reverts to status-filter-only results.
-- Empty state message:
-  - If `tasks.length === 0` → always show `"No tasks yet."` regardless of search.
-  - Else if combined filter yields no results → show `"No tasks match this filter."`.
+
+### Backend
+- For `DELETE /api/tasks`:
+  - If query param `done` is missing: respond `400` with error envelope.
+  - If query param `done` is not `true`: respond `400` with error envelope.
+  - If `done=true`: always respond `204` even if 0 tasks are removed.
+
+### Frontend
+- On successful clear: remove completed tasks from local `tasks` array and rerender.
+- On failure: keep `tasks` unchanged; show server-provided message in `#error-message`.
 
 # 4. Wireframes
 
-## Main screen (Tasks section) after change
+## Main screen (Tasks section updated)
 
 +--------------------------------------------------+
 | Keeper Tasks                                     |
-|                                                  |
-| [Task title __________________________] [Add]     |
+|--------------------------------------------------|
+| Task title [______________] [Add]                |
 | (error message area)                             |
-|                                                  |
+|--------------------------------------------------|
 | Tasks                                            |
-| Search tasks: [______________________________]   |
-| [All] [Active] [Done]                            |
-|                                                  |
-| - [ ] Buy milk                         [Delete]  |
-| - [x] Pay rent                         [Delete]  |
-|                                                  |
-| (Empty state, when applicable)                   |
-|   "No tasks yet."                               |
-|   OR                                             |
-|   "No tasks match this filter."                 |
+| Search tasks [______________]                    |
+| [All] [Active] [Done] [Clear completed]          |
+|--------------------------------------------------|
+| (task list)                                      |
+|  [ ] Buy milk                          [Delete]  |
+|  [x] File taxes                        [Delete]  |
+|--------------------------------------------------|
+| (empty message) "No tasks yet." /               |
+|                "No tasks match this filter."     |
 +--------------------------------------------------+
-
-## Empty state: tasks exist but none match combined filters
-
-Tasks
-Search tasks: ["abc"]
-[All] [Active] [Done]
-
-(No list items)
-"No tasks match this filter."
