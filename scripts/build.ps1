@@ -1,30 +1,29 @@
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = 'Stop'
 
-# Move to repo root based on this script's location
-$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-Set-Location $repoRoot
+# Ensure we run from repo root even if launched elsewhere
+Set-Location (Split-Path -Parent $PSScriptRoot)
 
-$artifactId = "keeper"
-$version = "0.0.1-SNAPSHOT"
-$jarPath = Join-Path $repoRoot ("target\{0}-{1}.jar" -f $artifactId, $version)
+$artifactId = 'keeper'
+$version = '0.0.1-SNAPSHOT'
+$jarPath = Join-Path -Path 'target' -ChildPath "$artifactId-$version.jar"
 
-$logPath = Join-Path $PSScriptRoot "mvn-build.log"
+$logPath = Join-Path -Path $PSScriptRoot -ChildPath 'mvn-build.log'
 
-# Run Maven and tee output to a log so we can show the tail on failure
-$mvnOutput = & mvn clean package -Dmaven.test.skip=true 2>&1 | Tee-Object -FilePath $logPath
+# Build (skip tests)
+mvn clean package "-Dmaven.test.skip=true" *>&1 | Tee-Object -FilePath $logPath
 
 if ($LASTEXITCODE -ne 0) {
-  Write-Host "Maven build failed with exit code $LASTEXITCODE"
-  if (Test-Path $logPath) {
-    Write-Host "--- Last 40 lines of Maven output ($logPath) ---"
-    Get-Content $logPath -Tail 40 | ForEach-Object { Write-Host $_ }
-  }
-  exit 1
+    Write-Host "Maven build failed with exit code $LASTEXITCODE"
+    if (Test-Path $logPath) {
+        Write-Host "--- Last 40 lines of Maven output ($logPath) ---"
+        Get-Content -Path $logPath -Tail 40
+    }
+    exit 1
 }
 
 if (-not (Test-Path $jarPath)) {
-  Write-Host "Build completed but jar not found: $jarPath"
-  exit 1
+    Write-Host "Expected jar not found: $jarPath"
+    exit 1
 }
 
-Write-Host "Build succeeded. Jar: $jarPath"
+Write-Host "Jar built: $jarPath"
