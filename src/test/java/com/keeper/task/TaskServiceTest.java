@@ -83,6 +83,25 @@ class TaskServiceTest {
     }
 
     @Test
+    void clearsCompletedTasksWithoutRemovingActiveTasks() {
+        Task active = service.createTask("active");
+        Task done = service.createTask("done");
+        Task doneToo = service.createTask("done too");
+
+        service.setDone(done.id(), true);
+        service.setDone(doneToo.id(), true);
+
+        service.clearCompleted();
+
+        assertEquals(1, service.listTasks().size());
+        assertEquals(active.id(), service.listTasks().get(0).id());
+        assertFalse(service.listTasks().get(0).done());
+
+        service.clearCompleted();
+        assertEquals(1, service.listTasks().size());
+    }
+
+    @Test
     void concurrentCreatesPreserveEveryTaskAndUniqueIds() throws Exception {
         int taskCount = 200;
         ExecutorService executor = Executors.newFixedThreadPool(8);

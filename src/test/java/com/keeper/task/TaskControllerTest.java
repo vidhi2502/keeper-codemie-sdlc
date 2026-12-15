@@ -3,6 +3,8 @@ package com.keeper.task;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -18,8 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(TaskController.class)
 class TaskControllerTest {
@@ -134,6 +136,30 @@ class TaskControllerTest {
 
         mockMvc.perform(delete("/api/tasks/1"))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void clearsCompletedTasksWithNoContentResponse() throws Exception {
+        doNothing().when(taskService).clearCompleted();
+
+        mockMvc.perform(delete("/api/tasks").queryParam("done", "true"))
+                .andExpect(status().isNoContent());
+
+        verify(taskService, times(1)).clearCompleted();
+    }
+
+    @Test
+    void rejectsClearCompletedWhenQueryParamMissing() throws Exception {
+        mockMvc.perform(delete("/api/tasks"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    void rejectsClearCompletedWhenQueryParamIsNotTrue() throws Exception {
+        mockMvc.perform(delete("/api/tasks").queryParam("done", "false"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
     }
 
     @Test

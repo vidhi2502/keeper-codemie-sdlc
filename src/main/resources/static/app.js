@@ -7,6 +7,7 @@ const errorMessage = document.querySelector("#error-message");
 const taskList = document.querySelector("#task-list");
 const emptyMessage = document.querySelector("#empty-message");
 const filterButtons = document.querySelectorAll(".filter-button");
+const clearCompletedButton = document.querySelector("#clear-completed");
 
 let tasks = [];
 let selectedFilter = "all";
@@ -178,6 +179,17 @@ async function deleteTask(id) {
     }
 }
 
+async function clearCompletedTasks() {
+    try {
+        await request("/api/tasks?done=true", { method: "DELETE" });
+        tasks = tasks.filter((task) => !task.done);
+        renderTasks();
+        showError("");
+    } catch (error) {
+        showError(error.message);
+    }
+}
+
 taskForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     showError("");
@@ -191,7 +203,12 @@ taskForm.addEventListener("submit", async (event) => {
 });
 
 for (const button of filterButtons) {
-    button.addEventListener("click", () => selectFilter(button.dataset.filter));
+    button.addEventListener("click", () => {
+        const filter = button.dataset.filter;
+        if (typeof filter === "string" && filter.length > 0) {
+            selectFilter(filter);
+        }
+    });
 }
 
 if (taskSearchInput) {
@@ -199,6 +216,10 @@ if (taskSearchInput) {
         searchQuery = taskSearchInput.value;
         renderTasks();
     });
+}
+
+if (clearCompletedButton) {
+    clearCompletedButton.addEventListener("click", () => clearCompletedTasks());
 }
 
 loadTasks();

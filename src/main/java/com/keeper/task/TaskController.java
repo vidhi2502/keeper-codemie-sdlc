@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -79,6 +80,24 @@ public class TaskController {
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteTask(@PathVariable long id) {
         taskService.deleteTask(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Clears all completed tasks.
+     *
+     * @param done query param gate. Must be "true".
+     * @return empty response with status 204
+     */
+    @DeleteMapping
+    public ResponseEntity<Void> deleteCompletedTasks(@RequestParam(name = "done", required = false) String done) {
+        if (done == null) {
+            throw new InvalidTaskRequestException("A done query parameter is required.");
+        }
+        if (!"true".equals(done)) {
+            throw new InvalidTaskRequestException("The done query parameter must be true.");
+        }
+        taskService.clearCompleted();
         return ResponseEntity.noContent().build();
     }
 

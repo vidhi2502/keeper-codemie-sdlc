@@ -1,8 +1,10 @@
 package com.keeper.task;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Repository;
 
@@ -61,5 +63,23 @@ public class TaskRepository {
      */
     public synchronized boolean delete(long id) {
         return tasks.remove(id) != null;
+    }
+
+    /**
+     * Removes all completed tasks.
+     *
+     * @return number of removed tasks
+     */
+    public synchronized int deleteCompleted() {
+        int removed = 0;
+        Iterator<Map.Entry<Long, Task>> iterator = tasks.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<Long, Task> entry = iterator.next();
+            if (entry.getValue().done()) {
+                iterator.remove();
+                removed++;
+            }
+        }
+        return removed;
     }
 }

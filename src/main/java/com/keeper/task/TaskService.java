@@ -72,6 +72,13 @@ public class TaskService {
         }
     }
 
+    /**
+     * Clears all completed tasks.
+     */
+    public void clearCompleted() {
+        repository.deleteCompleted();
+    }
+
     private String trimUnicodeWhitespace(String value) {
         if (value == null || value.isEmpty()) {
             return "";

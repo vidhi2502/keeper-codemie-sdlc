@@ -117,6 +117,10 @@ h2 {
     background: #244b8c;
 }
 
+.clear-completed {
+    margin-left: auto;
+}
+
 .task-list {
     display: grid;
     gap: 0.5rem;
@@ -183,5 +187,9 @@ h2 {
 
     .task-entry input {
         flex-basis: 100%;
+    }
+
+    .clear-completed {
+        margin-left: 0;
     }
 }
