@@ -1,131 +1,200 @@
 package com.keeper.e2e.keep2;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.microsoft.playwright.APIRequest;
-import com.microsoft.playwright.APIRequestContext;
-import com.microsoft.playwright.APIResponse;
+import com.microsoft.playwright.Browser;
+import com.microsoft.playwright.BrowserContext;
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
-import com.microsoft.playwright.options.RequestOptions;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
-/**
- * KEEP-143 / KEEP-2
- *
- * UI-only editing interactions (Enter/Esc focus behavior) are validated by a shipped-script smoke check.
- * API effects (PATCH {title}) are validated via APIRequestContext.
- *
- * These tests require the app to already be running at -Dkeeper.baseUrl (default http://localhost:8080).
- */
+/** E2E tests for KEEP-143 (KEEP-2): inline task rename (Edit + Enter/Esc). */
 class Keep143RenameTaskE2ETest {
 
     private static Playwright playwright;
-    private static APIRequestContext request;
+    private static Browser browser;
 
-    private static String baseUrl() {
+    private BrowserContext context;
+    private Page page;
+
+    private String baseUrl() {
         return System.getProperty("keeper.baseUrl", "http://localhost:8080");
     }
 
     @BeforeAll
     static void beforeAll() {
         playwright = Playwright.create();
-        request = playwright.request().newContext(new APIRequest.NewContextOptions()
-                .setBaseURL(baseUrl()));
+        browser = playwright.chromium().launch();
     }
 
     @AfterAll
     static void afterAll() {
-        if (request != null) {
-            request.dispose();
+        if (browser != null) {
+            browser.close();
         }
         if (playwright != null) {
             playwright.close();
         }
     }
 
-    @Test
-    void keep143_uiWiring_editModeAndRenameRequestPresentInShippedScript() {
-        APIResponse response = request.get("/app.js");
-        assertEquals(200, response.status());
-        String script = response.text();
+    @BeforeEach
+    void setUp() {
+        context = browser.newContext();
+        page = context.newPage();
+        page.setDefaultTimeout(5000);
+        page.setDefaultNavigationTimeout(10000);
 
-        List<String> requiredSnippets = List.of(
-                "editingTaskId",
-                "startEdit",
-                "cancelEdit",
-                "task-edit-input",
-                "edit-button",
-                "dblclick",
-                "Escape",
-                "Enter",
-                "JSON.stringify({ title");
+        page.navigate(baseUrl() + "/");
+    }
 
-        for (String snippet : requiredSnippets) {
-            if (!script.contains(snippet)) {
-                throw new AssertionError("Expected /app.js to contain: " + snippet);
-            }
+    @AfterEach
+    void tearDown() {
+        if (context != null) {
+            context.close();
         }
     }
 
     @Test
-    void keep143_renameTaskViaApi_patchTitle_persistsInList() {
-        // best-effort cleanup (ignore errors)
-        request.delete("/api/tasks?done=true");
+    @Timeout(30)
+    void keep143_enterEditMode_fromEditButton_showsPrefilledInput() {
+        String originalTitle = uniqueTitle("Buy milk");
+        createTask(originalTitle);
 
-        int taskId = createTask("Buy milk");
+        clickEditForTask(originalTitle);
 
-        Map<String, Object> renamePayload = new HashMap<>();
-        renamePayload.put("title", "Buy oat milk");
-
-        APIResponse renamed = request.patch("/api/tasks/" + taskId, RequestOptions.create().setData(renamePayload));
-        assertTrue(renamed.ok(), "Expected rename request to succeed");
-        String renamedJson = renamed.text();
-        assertTrue(renamedJson.contains("Buy oat milk"), "Expected response to contain new title: " + renamedJson);
-
-        String listJson = listTasksJson();
-        assertTrue(listJson.contains("Buy oat milk"));
-        assertFalse(listJson.contains("\"title\":\"Buy milk\""));
+        // Prefilled input should exist and have the current title.
+        Locator input = editInputForTask(originalTitle);
+        input.waitFor();
+        assertEquals(originalTitle, input.inputValue());
     }
 
     @Test
-    void keep143_rejectBlankTitleRename() {
-        int taskId = createTask("Some task");
+    @Timeout(30)
+    void keep143_saveUpdatedTitle_withEnter_updatesListImmediately() {
+        String originalTitle = uniqueTitle("Buy milk");
+        String newTitle = uniqueTitle("Buy oat milk");
+        createTask(originalTitle);
 
-        Map<String, Object> renamePayload = new HashMap<>();
-        renamePayload.put("title", "   ");
+        clickEditForTask(originalTitle);
+        Locator input = editInputForTask(originalTitle);
+        input.fill(newTitle);
+        input.press("Enter");
 
-        APIResponse response = request.patch("/api/tasks/" + taskId, RequestOptions.create().setData(renamePayload));
-        assertEquals(400, response.status());
-        String json = response.text();
-        assertTrue(json.contains("INVALID_TITLE"), "Expected INVALID_TITLE in response: " + json);
+        // Row should exit edit mode and show new title.
+        page.locator(".task-title", new Page.LocatorOptions().setHasText(newTitle)).waitFor();
+        assertEquals(0, page.locator("input.task-edit-input").count());
     }
 
-    private int createTask(String title) {
-        Map<String, Object> payload = new HashMap<>();
-        payload.put("title", title);
-        APIResponse response = request.post("/api/tasks", RequestOptions.create().setData(payload));
-        assertEquals(201, response.status());
-        String json = response.text();
+    @Test
+    @Timeout(30)
+    void keep143_cancelEditing_withEscape_restoresOriginalTitle() {
+        String originalTitle = uniqueTitle("Buy milk");
+        String newTitle = uniqueTitle("Buy oat milk");
+        createTask(originalTitle);
 
-        int idIndex = json.indexOf("\"id\"");
-        int colon = json.indexOf(':', idIndex);
-        int comma = json.indexOf(',', colon);
-        if (comma < 0) {
-            comma = json.indexOf('}', colon);
-        }
-        return Integer.parseInt(json.substring(colon + 1, comma).trim());
+        clickEditForTask(originalTitle);
+        Locator input = editInputForTask(originalTitle);
+        input.fill(newTitle);
+        input.press("Escape");
+
+        page.locator(".task-title", new Page.LocatorOptions().setHasText(originalTitle)).waitFor();
+        assertEquals(0, page.locator(".task-title", new Page.LocatorOptions().setHasText(newTitle)).count());
     }
 
-    private String listTasksJson() {
-        APIResponse response = request.get("/api/tasks");
-        assertTrue(response.ok(), "Expected listing tasks to succeed");
-        return response.text();
+    @Test
+    @Timeout(30)
+    void keep143_rejectBlankTitle_withEnter_showsErrorAndKeepsEditMode() {
+        String originalTitle = uniqueTitle("Buy milk");
+        createTask(originalTitle);
+
+        clickEditForTask(originalTitle);
+        Locator input = editInputForTask(originalTitle);
+        input.fill("   ");
+        input.press("Enter");
+
+        Locator error = page.locator("#error-message");
+        error.waitFor();
+        assertEquals(true, error.isVisible());
+        assertEquals(true, error.innerText().trim().length() > 0);
+
+        // Edit mode remains active.
+        assertEquals(1, page.locator("input.task-edit-input").count());
+    }
+
+    @Test
+    @Timeout(30)
+    void keep143_persistRenamedTitle_afterRefresh() {
+        String originalTitle = uniqueTitle("Buy milk");
+        String newTitle = uniqueTitle("Buy oat milk");
+        createTask(originalTitle);
+
+        clickEditForTask(originalTitle);
+        Locator input = editInputForTask(originalTitle);
+        input.fill(newTitle);
+        input.press("Enter");
+        page.locator(".task-title", new Page.LocatorOptions().setHasText(newTitle)).waitFor();
+
+        page.reload();
+
+        page.locator(".task-title", new Page.LocatorOptions().setHasText(newTitle)).waitFor();
+    }
+
+    @Test
+    @Timeout(30)
+    void keep143_onlyOneTaskEditable_startingAnotherCancelsPreviousWithoutSaving() {
+        String taskA = uniqueTitle("Task A");
+        String taskB = uniqueTitle("Task B");
+        String taskAEdited = taskA + " edited";
+        createTask(taskA);
+        createTask(taskB);
+
+        clickEditForTask(taskA);
+        Locator inputA = editInputForTask(taskA);
+        inputA.fill(taskAEdited);
+
+        clickEditForTask(taskB);
+
+        // Task B should be in edit mode.
+        Locator inputB = editInputForTask(taskB);
+        inputB.waitFor();
+        assertEquals(taskB, inputB.inputValue());
+
+        // Task A edit should have been canceled without saving.
+        assertEquals(0, taskRowByTitle(taskA).locator("input.task-edit-input").count());
+        page.locator(".task-title", new Page.LocatorOptions().setHasText(taskA)).waitFor();
+        assertEquals(0, page.locator(".task-title", new Page.LocatorOptions().setHasText(taskAEdited)).count());
+    }
+
+    private void createTask(String title) {
+        Locator input = page.locator("#new-task");
+        input.fill(title);
+        input.press("Enter");
+        page.locator(".task-title", new Page.LocatorOptions().setHasText(title)).waitFor();
+    }
+
+    private void clickEditForTask(String title) {
+        Locator taskRow = taskRowByTitle(title);
+        taskRow.locator("button.edit-button").click();
+    }
+
+    private Locator editInputForTask(String title) {
+        Locator taskRow = taskRowByTitle(title);
+        return taskRow.locator("input.task-edit-input");
+    }
+
+    private Locator taskRowByTitle(String title) {
+        return page.locator(".task-item", new Page.LocatorOptions()
+                .setHas(page.locator(".task-title", new Page.LocatorOptions().setHasText(title))));
+    }
+
+    private String uniqueTitle(String prefix) {
+        return prefix + " " + UUID.randomUUID().toString().substring(0, 8);
     }
 }
