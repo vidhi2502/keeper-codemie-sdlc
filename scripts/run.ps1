@@ -1,17 +1,20 @@
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = "Stop"
 
-$jarPath = Join-Path -Path 'target' -ChildPath 'keeper-0.0.1-SNAPSHOT.jar'
+$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+
+$artifactId = "keeper"
+$version = "0.0.1-SNAPSHOT"
+$jarPath = Join-Path $repoRoot ("target\{0}-{1}.jar" -f $artifactId, $version)
+
 if (-not (Test-Path $jarPath)) {
-  throw "Jar not found. Build first. Expected: $jarPath"
+  Write-Host "Jar not found: $jarPath"
+  exit 1
 }
 
-$stdoutPath = Join-Path -Path 'scripts' -ChildPath 'keeper.log'
-$stderrPath = Join-Path -Path 'scripts' -ChildPath 'keeper.err.log'
+$stdoutLog = Join-Path $PSScriptRoot "keeper.log"
+$stderrLog = Join-Path $PSScriptRoot "keeper.err.log"
 
-Write-Host "Starting Keeper (KEEP-2) from $jarPath"
-Write-Host "Logging stdout to $stdoutPath"
-Write-Host "Logging stderr to $stderrPath"
+# Start in background, return immediately
+Start-Process -FilePath "java" -ArgumentList @("-jar", "$jarPath") -WindowStyle Hidden -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -WorkingDirectory $repoRoot
 
-Start-Process -FilePath 'java' -ArgumentList @('-jar', $jarPath) -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
-
-Write-Host 'Started.'
+Write-Host "Keeper started. Logs: $stdoutLog , $stderrLog"
