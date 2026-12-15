@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Keeper Tasks</title>
+    <title>KEEP-2 Keeper Tasks</title>
     <link rel="stylesheet" href="/style.css">
     <script src="/app.js" defer></script>
 </head>
@@ -22,6 +22,12 @@
 
     <section aria-labelledby="task-list-heading">
         <h2 id="task-list-heading">Tasks</h2>
+
+        <div class="task-search">
+            <label for="task-search">Search tasks</label>
+            <input id="task-search" type="search" autocomplete="off" placeholder="Search tasks">
+        </div>
+
         <nav class="filters" aria-label="Filter tasks">
             <button type="button" class="filter-button" data-filter="all" aria-pressed="true">All</button>
             <button type="button" class="filter-button" data-filter="active" aria-pressed="false">Active</button>

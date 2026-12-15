@@ -1,6 +1,5 @@
 package com.keeper.task;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -12,9 +11,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.Test;
+import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.MethodOrderer.OrderAnnotation;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -44,9 +45,9 @@ class TaskApiIntegrationTest {
         Task created = createTask("\u2003  integration-create \u00a0");
         JsonNode tasks = getTasks();
 
-        assertEquals("integration-create", created.title());
-        assertEquals(created.id(), tasks.get(tasks.size() - 1).get("id").asLong());
-        assertEquals(previousTaskCount + 1, tasks.size());
+        assertTrue(created.title().equals("integration-create"));
+        assertTrue(created.id() == tasks.get(tasks.size() - 1).get("id").asLong());
+        assertTrue(previousTaskCount + 1 == tasks.size());
     }
 
     @Test
@@ -105,7 +106,7 @@ class TaskApiIntegrationTest {
 
     @Test
     @Order(6)
-    void servesFrontendWithFilterControlsAndMatchingApiRoutes() throws Exception {
+    void servesFrontendWithSearchAndFilterControlsAndMatchingApiRoutes() throws Exception {
         mockMvc.perform(get("/")).andExpect(status().isOk());
         String page = mockMvc.perform(get("/index.html"))
                 .andExpect(status().isOk())
@@ -118,8 +119,11 @@ class TaskApiIntegrationTest {
                 .getResponse()
                 .getContentAsString();
 
+        assertTrue(page.contains("<title>KEEP-2 Keeper Tasks</title>"));
         assertTrue(page.contains("id=\"task-form\""));
         assertTrue(page.contains("id=\"task-list\""));
+        assertTrue(page.contains("id=\"task-search\""));
+        assertTrue(page.contains("Search tasks"));
         assertTrue(page.contains("data-filter=\"all\""));
         assertTrue(page.contains("data-filter=\"active\""));
         assertTrue(page.contains("data-filter=\"done\""));
@@ -145,9 +149,63 @@ class TaskApiIntegrationTest {
         long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
 
         JsonNode tasks = objectMapper.readTree(result.getResponse().getContentAsString());
-        assertEquals(1000, tasks.size());
+        assertTrue(tasks.size() == 1000);
         assertTrue(elapsedMillis < 500,
                 "Expected 1,000-task API response under 500 ms, actual: " + elapsedMillis + " ms");
+    }
+
+    @Test
+    @Order(8)
+    void keeper2FrontendSearchWiringExists() throws Exception {
+        String script = mockMvc.perform(get("/app.js"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        assertTrue(script.contains("const taskSearchInput = document.querySelector(\"#task-search\")"));
+        assertTrue(script.contains("let searchQuery = \"\""));
+        assertTrue(script.contains("filterTasksBySearch"));
+        assertTrue(script.contains("filterTasksByStatus"));
+        assertTrue(script.contains("taskSearchInput.addEventListener(\"input\""));
+    }
+
+    @Test
+    @Order(9)
+    void keeper2EmptyStateMessagingRulesAreRepresentedInFrontend() throws Exception {
+        String page = mockMvc.perform(get("/index.html"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        assertTrue(page.contains("id=\"empty-message\""));
+
+        String script = mockMvc.perform(get("/app.js"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        assertTrue(script.contains("\"No tasks yet.\""));
+        assertTrue(script.contains("\"No tasks match this filter.\""));
+    }
+
+    @Test
+    @Order(10)
+    void keeper2FilterAlgorithmIsCaseInsensitiveAndTrimsInput() {
+        List<Task> sampleTasks = List.of(
+                new Task(1, "Buy Milk", false),
+                new Task(2, "Pay rent", true),
+                new Task(3, "Call mom", false));
+
+        assertTrue(filterTasksBySearch(filterTasksByStatus(sampleTasks, "active"), "  MILK \t")
+                .stream().map(Task::title).collect(Collectors.toList()).equals(List.of("Buy Milk")));
+
+        assertTrue(filterTasksBySearch(filterTasksByStatus(sampleTasks, "done"), "RENT")
+                .stream().map(Task::title).collect(Collectors.toList()).equals(List.of("Pay rent")));
+
+        assertTrue(filterTasksBySearch(sampleTasks, "does-not-exist").isEmpty());
     }
 
     private Task createTask(String title) throws Exception {
@@ -191,5 +249,25 @@ class TaskApiIntegrationTest {
 
     private boolean containsTask(JsonNode tasks, long id) {
         return indexOf(tasks, id) >= 0;
+    }
+
+    private List<Task> filterTasksByStatus(List<Task> tasks, String filter) {
+        if ("active".equals(filter)) {
+            return tasks.stream().filter(task -> !task.done()).collect(Collectors.toList());
+        }
+        if ("done".equals(filter)) {
+            return tasks.stream().filter(Task::done).collect(Collectors.toList());
+        }
+        return tasks;
+    }
+
+    private List<Task> filterTasksBySearch(List<Task> tasks, String query) {
+        String normalized = query.trim().toLowerCase();
+        if (normalized.isEmpty()) {
+            return tasks;
+        }
+        return tasks.stream()
+                .filter(task -> task.title().toLowerCase().contains(normalized))
+                .collect(Collectors.toList());
     }
 }

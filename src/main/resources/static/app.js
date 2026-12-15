@@ -2,6 +2,7 @@
 
 const taskForm = document.querySelector("#task-form");
 const taskTitleInput = document.querySelector("#task-title");
+const taskSearchInput = document.querySelector("#task-search");
 const errorMessage = document.querySelector("#error-message");
 const taskList = document.querySelector("#task-list");
 const emptyMessage = document.querySelector("#empty-message");
@@ -9,6 +10,7 @@ const filterButtons = document.querySelectorAll(".filter-button");
 
 let tasks = [];
 let selectedFilter = "all";
+let searchQuery = "";
 
 async function request(path, options) {
     const response = await fetch(path, options);
@@ -47,14 +49,28 @@ function showError(message) {
     errorMessage.textContent = message;
 }
 
+function filterTasksByStatus(taskList, filter) {
+    if (filter === "active") {
+        return taskList.filter((task) => !task.done);
+    }
+    if (filter === "done") {
+        return taskList.filter((task) => task.done);
+    }
+    return taskList;
+}
+
+function filterTasksBySearch(taskList, query) {
+    const normalizedQuery = query.trim().toLowerCase();
+    if (normalizedQuery.length === 0) {
+        return taskList;
+    }
+
+    return taskList.filter((task) => task.title.toLowerCase().includes(normalizedQuery));
+}
+
 function visibleTasks() {
-    if (selectedFilter === "active") {
-        return tasks.filter((task) => !task.done);
-    }
-    if (selectedFilter === "done") {
-        return tasks.filter((task) => task.done);
-    }
-    return tasks;
+    const statusFilteredTasks = filterTasksByStatus(tasks, selectedFilter);
+    return filterTasksBySearch(statusFilteredTasks, searchQuery);
 }
 
 function renderTasks() {
@@ -176,6 +192,13 @@ taskForm.addEventListener("submit", async (event) => {
 
 for (const button of filterButtons) {
     button.addEventListener("click", () => selectFilter(button.dataset.filter));
+}
+
+if (taskSearchInput) {
+    taskSearchInput.addEventListener("input", () => {
+        searchQuery = taskSearchInput.value;
+        renderTasks();
+    });
 }
 
 loadTasks();
