@@ -1,43 +1,51 @@
-# Functional Requirements Document (FRD) — Keeper Enhancements
+# Functional Requirements Document (FRD) — KEEP-2
 
-## Overview
-This FRD covers one UI behavior change for the Keeper to-do web app: preventing the “Clear completed” bulk action from being available when there are no completed tasks. The goal is to eliminate no-op clicks and reduce the chance of accidental destructive actions. This change is limited to the current single-page UI served from `src/main/resources/static` and uses existing backend behavior.
+## 1. Overview
+This FRD defines requirements for the approved story under epic **KEEP-118 (Keeper Enhancements - KEEP-2)**. Scope is limited to enabling users to rename an existing task inline in the task list UI, with save and cancel behaviors. Requirements align with the current Keeper architecture: a REST API under `/api/tasks` and a plain HTML/CSS/JS frontend that renders tasks client-side. No other enhancements under the epic are included in scope for this FRD.
 
-## KEEP-138 — Disable/hide “Clear completed” when there are no completed tasks
+## 2. Story requirements
+
+## KEEP-143 — Inline edit task title (rename)
 
 ### Functional requirements
-1. The system shall determine whether there is at least one completed task (`done = true`) in the current in-memory task list (`tasks` in `app.js`).
-2. The system shall render the “Clear completed” control in a non-actionable state when there are zero completed tasks.
-3. The system shall render the “Clear completed” control in an actionable state when there is at least one completed task.
-4. The system shall re-evaluate and update the actionable/non-actionable state of the “Clear completed” control immediately after any UI event that can change the number of completed tasks, including:
-   1) initial task load,
-   2) adding a task,
-   3) toggling a task done/undone,
-   4) deleting a task,
-   5) clearing completed tasks.
-5. When the “Clear completed” control is in a non-actionable state, the system shall not issue the API call `DELETE /api/tasks?done=true` as a result of user interaction with that control.
+1. The system shall provide a per-task UI action to enter “edit mode” for that task (e.g., an **Edit** button and/or double-click on the task title).
+2. The system shall, when a task is in edit mode, replace the read-only title text with an editable single-line text input pre-populated with the task’s current title.
+3. The system shall allow the user to save the edited title by pressing **Enter** while the edit input is focused.
+4. The system shall allow the user to cancel editing by pressing **Esc** while the edit input is focused.
+5. The system shall allow the user to exit edit mode without saving when the user cancels (Esc), restoring the original title text.
+6. The system shall validate that a saved title is not blank (after trimming whitespace) and shall prevent save when validation fails.
+7. The system shall display a user-visible error message (in the existing error area) when a rename save fails due to validation or server error.
+8. The system shall, on successful save, update the task title shown in the list immediately without requiring a full page reload.
+9. The system shall persist the updated title in the backend task store such that subsequent refreshes (while the backend remains running) show the new title.
+10. The system shall ensure only one task can be edited at a time; entering edit mode on another task shall cancel edit mode on the currently edited task without saving.
 
 ### Acceptance criteria
-- Given there are no completed tasks, the “Clear completed” control is visibly disabled (or hidden) and cannot be used to trigger a clear operation.
-- Given at least one completed task exists, the “Clear completed” control is visibly enabled (or shown) and clicking it removes all completed tasks from the list.
-- When the user marks the first task as completed, the “Clear completed” control becomes enabled (or visible) without a page reload.
-- When the user un-completes the last completed task (so completed count becomes zero), the “Clear completed” control becomes disabled (or hidden) without a page reload.
-- When the user clears completed tasks and none remain, the “Clear completed” control becomes disabled (or hidden) immediately after the list refreshes.
+- Given an existing task, when the user clicks **Edit** (or double-clicks the title), then the task row switches into edit mode showing a text input containing the current title and the cursor ready for typing.
+- Given a task in edit mode with a non-empty title, when the user presses **Enter**, then the row returns to normal mode and the updated title is displayed in the list immediately.
+- Given a task in edit mode, when the user presses **Esc**, then the row returns to normal mode and the title remains unchanged.
+- Given a task in edit mode, when the user presses **Enter** with an empty/whitespace-only title, then the title is not changed, edit mode remains active, and an error message is visible on screen.
+- Given a successful rename, when the user refreshes the page (without restarting the server), then the renamed title is still displayed.
 
 ### UI impact
-- The “Clear completed” button in the filter bar (`<button id="clear-completed" ...>`) will change state based on whether any tasks are completed:
-  - Disabled/muted or hidden when zero tasks are done.
-  - Enabled/normal or shown when one or more tasks are done.
-- No changes to the task list layout or filter buttons are required.
+- Each task row in the list gains an **Edit** affordance (button or equivalent) visible on screen.
+- When edit mode is active for a task row:
+  - The title `span.task-title` is replaced by an inline text input.
+  - The row shows editing state (at minimum, the input is visible; optional styling such as a highlight/border is permitted).
+  - Keyboard interactions apply: **Enter** saves, **Esc** cancels.
+- The existing error message area (`#error-message`) is used to show rename-related validation/server errors.
 
 ### API/data impact
-- None. The existing endpoint `DELETE /api/tasks?done=true` remains unchanged; this story only constrains when the UI may call it.
+- Add a backend capability to update a task’s **title**:
+  - Either extend the existing `PATCH /api/tasks/{id}` to accept an additional `title` field, or add a new endpoint (e.g., `PATCH /api/tasks/{id}/title`), consistent with the current REST style.
+- Update in-memory storage logic to support updating the title for an existing task id while preserving task order.
 
-## Non-functional requirements
-- Validation & error handling: UI state changes must not suppress existing error messaging for failed network requests; if a clear request fails while enabled, the current error message behavior remains.
-- Performance: Recomputing the enabled/disabled state must be O(n) over the current in-memory task array and occur as part of the existing render cycle without noticeable delay for typical demo-sized lists.
-- Compatibility: Must work in modern evergreen browsers supported by the current app (plain ES6 JavaScript, no new frameworks).
+## 3. Non-functional requirements
+- Validation: Title updates must trim input and reject blank titles with a clear user-visible message.
+- Error handling: For failed rename requests, the UI must show a readable error message and keep the app usable (no blank screen).
+- Performance: Renaming a task should feel instantaneous; the UI should update within 250ms after the server responds under normal local conditions.
+- Compatibility/accessibility: Edit mode must be fully usable with keyboard only (Tab to reach Edit, Enter/Esc to save/cancel). Existing ARIA/live-region error behavior must continue to work.
 
-## Assumptions and out of scope
-- Assumption: “Disable” means using the HTML `disabled` attribute and/or CSS-muted styling, or alternatively fully hiding the button; either approach is acceptable as long as the button cannot trigger the API call when there are no completed tasks.
-- Out of scope: Adding confirmation dialogs for clearing, adding counters, inline editing, keyboard shortcuts, or persistence changes.
+## 4. Assumptions and out of scope
+- Assumption: Tasks remain in-memory only; persistence across server restarts is out of scope.
+- Assumption: The app remains single-user with no authentication/authorization.
+- Out of scope: Confirmation dialogs, task counters, additional keyboard shortcuts beyond Enter/Esc for edit mode, bulk operations changes, or any UI redesign not required to support inline rename.
